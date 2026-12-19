@@ -1,0 +1,1787 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>迪士尼姿势引导相机</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: #10142b; color: #fff;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  button, a.btn { font: inherit; color: inherit; cursor: pointer; }
+  button { background: none; border: 0; padding: 0; }
+
+  /* ---------- 取景舞台 ---------- */
+  #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; background: #10142b; }
+  #video {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; display: none; background: #000;
+  }
+  #video.on { display: block; }
+  #video.mirror { transform: scaleX(-1); }
+  #backdrop { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #backdrop.hide { display: none; }
+
+  #grid {
+    position: absolute; inset: 0; pointer-events: none; display: none;
+    background:
+      linear-gradient(to right, transparent calc(33.33% - .5px), rgba(255,255,255,.35) 33.33%, transparent calc(33.33% + .5px)),
+      linear-gradient(to right, transparent calc(66.66% - .5px), rgba(255,255,255,.35) 66.66%, transparent calc(66.66% + .5px)),
+      linear-gradient(to bottom, transparent calc(33.33% - .5px), rgba(255,255,255,.35) 33.33%, transparent calc(33.33% + .5px)),
+      linear-gradient(to bottom, transparent calc(66.66% - .5px), rgba(255,255,255,.35) 66.66%, transparent calc(66.66% + .5px));
+  }
+  #grid.on { display: block; }
+
+  /* ---------- 姿势叠加层 ---------- */
+  #overlay {
+    position: absolute; left: 50%; top: 46%;
+    width: min(64vw, 330px); aspect-ratio: 3 / 4;
+    transform-origin: center center; pointer-events: none;
+    filter: drop-shadow(0 2px 6px rgba(0,0,0,.55));
+  }
+  #overlay img {
+    width: 100%; height: 100%; display: block; object-fit: cover; border-radius: 18px;
+    -webkit-mask-image: radial-gradient(ellipse 92% 92% at 50% 50%, #000 72%, transparent 99%);
+    mask-image: radial-gradient(ellipse 92% 92% at 50% 50%, #000 72%, transparent 99%);
+  }
+
+  /* ---------- 骨骼追踪层 ---------- */
+  #skeleton { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+  #alignFrame {
+    position: absolute; inset: 6px; border-radius: 20px; pointer-events: none; z-index: 4;
+    border: 4px solid transparent; transition: border-color .3s, box-shadow .3s;
+  }
+  #alignFrame.on { border-color: #2ee66b; box-shadow: inset 0 0 0 2px rgba(46,230,107,.35), inset 0 0 34px rgba(46,230,107,.28); }
+  #trackHud {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    top: calc(env(safe-area-inset-top, 0px) + 136px); z-index: 11;
+    display: flex; align-items: center; gap: 12px;
+    width: max-content; max-width: 92vw;
+    background: rgba(13,16,38,.72); border: 1px solid rgba(255,255,255,.3);
+    border-radius: 16px; padding: 8px 16px 8px 12px; backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+  #trackHud[hidden] { display: none; }
+  #trackScore {
+    font-size: 32px; font-weight: 800; line-height: 1; min-width: 58px; text-align: center;
+    font-variant-numeric: tabular-nums; color: #ffd3e8;
+  }
+  #trackScore small { display: block; font-size: 10px; font-weight: 700; color: rgba(255,255,255,.75); margin-top: 3px; letter-spacing: .08em; }
+  #trackTitle { font-size: 15px; font-weight: 800; line-height: 1.35; }
+  #trackHint { font-size: 12.5px; color: rgba(255,255,255,.82); line-height: 1.45; margin-top: 1px; }
+  #trackHud.ok { border-color: #2ee66b; background: rgba(10,46,26,.78); }
+  #trackHud.ok #trackScore { color: #2ee66b; }
+  #trackHud.warn #trackScore { color: #ffb7d5; }
+  #trackRetry {
+    display: none; flex: none; min-height: 42px; padding: 0 16px; border-radius: 999px;
+    background: #ff6fa5; color: #fff; font-size: 14px; font-weight: 800;
+    pointer-events: auto;
+  }
+  #trackHud.warn #trackRetry { display: block; }
+  #safariNote {
+    margin: 0 0 12px; padding: 9px 11px; border-radius: 12px; text-align: left;
+    background: rgba(255,176,46,.16); border: 1px solid rgba(255,176,46,.55);
+    font-size: 12.5px; line-height: 1.6; color: #ffe3ae;
+  }
+  #trackStatus { margin-top: 10px; font-size: 12.5px; color: #ffb7d5; line-height: 1.5; min-height: 18px; }
+  .fallbackBtn {
+    display: block; width: 100%; min-height: 52px; border-radius: 14px; margin: 10px 0 4px;
+    background: linear-gradient(135deg, #ff6fa5, #ff9a62); color: #fff;
+    font-size: 16px; font-weight: 800;
+  }
+
+  #countdown {
+    position: absolute; inset: 0; display: none; place-items: center;
+    font-size: 38vw; font-weight: 800; color: rgba(255,255,255,.92);
+    text-shadow: 0 6px 40px rgba(0,0,0,.6); pointer-events: none; z-index: 6;
+  }
+  #countdown.on { display: grid; }
+  #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 7; }
+  #flash.go { transition: opacity .45s ease-out; opacity: 0; }
+  #flash.hit { opacity: .9; transition: none; }
+
+  /* ---------- 顶栏 ---------- */
+  #topbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 16;
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 26px;
+    background: linear-gradient(to bottom, rgba(8,10,26,.72), transparent);
+    display: flex; align-items: flex-start; gap: 10px; pointer-events: none;
+  }
+  #topbar > * { pointer-events: auto; }
+  #poseTitle { flex: 1; min-width: 0; }
+  #poseName { font-size: 21px; font-weight: 800; letter-spacing: .02em; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
+  #poseScene {
+    display: inline-block; margin-top: 5px; font-size: 12.5px; font-weight: 600;
+    background: rgba(255,111,165,.92); color: #fff; padding: 3px 10px; border-radius: 999px;
+  }
+  .roundBtn {
+    width: 44px; height: 44px; flex: none; border-radius: 50%;
+    background: rgba(16,20,43,.55); border: 1px solid rgba(255,255,255,.35);
+    display: grid; place-items: center; font-size: 19px; backdrop-filter: blur(6px);
+  }
+  .roundBtn:active { background: rgba(255,111,165,.8); }
+  #camTopBtn {
+    flex: none; min-height: 48px; padding: 0 18px; border-radius: 999px;
+    background: linear-gradient(135deg, #ff6fa5, #ff9a62); color: #fff;
+    font-size: 16px; font-weight: 800; box-shadow: 0 8px 22px rgba(255,111,165,.55);
+    border: 2px solid rgba(255,255,255,.75);
+  }
+  #camTopBtn[hidden] { display: none; }
+  #camTopBtn:disabled { opacity: .65; }
+  #camStatusTop {
+    margin-top: 6px; font-size: 12.5px; font-weight: 700; line-height: 1.45;
+    color: #ffe3ae; text-shadow: 0 1px 6px rgba(0,0,0,.8); max-width: 62vw;
+  }
+  #camStatusTop:empty { display: none; }
+
+  /* 上一个 / 下一个 */
+  .navArrow {
+    position: absolute; top: 44%; z-index: 10; width: 46px; height: 64px;
+    display: grid; place-items: center; font-size: 30px; color: rgba(255,255,255,.95);
+    background: rgba(16,20,43,.38); backdrop-filter: blur(4px);
+  }
+  #prevPose { left: 0; border-radius: 0 14px 14px 0; }
+  #nextPose { right: 0; border-radius: 14px 0 0 14px; }
+  .navArrow:active { background: rgba(255,111,165,.75); }
+
+  /* ---------- 开启取景卡 ---------- */
+  #startCard {
+    position: absolute; left: 50%; top: 47%; transform: translate(-50%,-50%);
+    z-index: 15; width: min(86vw, 340px); text-align: center;
+    max-height: calc(100dvh - 230px); overflow-y: auto;
+    background: rgba(13,16,38,.78); border: 1px solid rgba(255,255,255,.22);
+    border-radius: 20px; padding: 20px 18px 16px; backdrop-filter: blur(10px);
+  }
+  #startCard h1 { margin: 0 0 8px; font-size: 19px; }
+  #startCard p { margin: 0 0 14px; font-size: 13.5px; line-height: 1.65; color: rgba(255,255,255,.85); }
+  #startBtn {
+    width: 100%; min-height: 52px; border-radius: 14px; font-size: 17px; font-weight: 800;
+    background: linear-gradient(135deg, #ff6fa5, #ff9a62); color: #fff;
+    box-shadow: 0 8px 24px rgba(255,111,165,.45);
+  }
+  #startCard .skip { margin-top: 10px; min-height: 40px; padding: 0 14px; font-size: 13.5px; color: rgba(255,255,255,.8); text-decoration: underline; }
+  #camError {
+    display: none; margin-top: 10px; font-size: 13.5px; line-height: 1.7; color: #fff;
+    text-align: left; background: rgba(255,82,82,.18); border: 1px solid rgba(255,138,138,.65);
+    border-radius: 12px; padding: 10px 12px; white-space: pre-line;
+  }
+  #camError .errCode { display: block; margin-top: 6px; font-size: 11.5px; color: rgba(255,255,255,.72); }
+  #camStatus { margin-top: 10px; font-size: 13px; font-weight: 700; line-height: 1.55; color: #ffe3ae; min-height: 20px; }
+  #camFallbackBtn { display: none; }
+  #startBtn:disabled { opacity: .65; }
+
+  /* ---------- 底部控制区 ---------- */
+  #dock {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 10;
+    padding: 30px 14px calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 12px);
+    background: linear-gradient(to top, rgba(8,10,26,.85) 55%, transparent);
+  }
+  #anglePill {
+    display: block; width: 100%; text-align: left; margin-bottom: 10px;
+    background: rgba(16,20,43,.62); border: 1px solid rgba(255,255,255,.28);
+    border-radius: 14px; padding: 9px 13px; backdrop-filter: blur(8px);
+  }
+  #anglePill .a1 { font-size: 14px; font-weight: 700; line-height: 1.45; }
+  #anglePill .a2 { font-size: 12.5px; color: rgba(255,255,255,.78); line-height: 1.5; margin-top: 2px; }
+  #anglePill .more { color: #ffb7d5; font-weight: 700; }
+  #toolRow { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tool {
+    flex: 1; min-height: 50px; border-radius: 14px; font-size: 13px; font-weight: 700;
+    background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    backdrop-filter: blur(6px);
+  }
+  .tool .ic { font-size: 18px; line-height: 1.15; }
+  .tool:active, .tool.on { background: rgba(255,111,165,.85); }
+  #actionRow { display: flex; align-items: center; gap: 12px; }
+  #timerBtn, #flipBtn {
+    width: 56px; height: 56px; flex: none; border-radius: 50%;
+    background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.3);
+    font-size: 15px; font-weight: 800; backdrop-filter: blur(6px);
+  }
+  #flipBtn { font-size: 22px; }
+  #timerBtn small { display: block; font-size: 10px; font-weight: 600; color: rgba(255,255,255,.75); }
+  #shutter {
+    width: 72px; height: 72px; flex: none; border-radius: 50%;
+    border: 4px solid #fff; background: rgba(255,255,255,.25); position: relative;
+  }
+  #shutter::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #fff; }
+  #shutter:active::after { background: #ffb7d5; }
+  #shutterWrap { text-align: center; }
+  #shutterWrap span { display: block; font-size: 11px; margin-top: 4px; color: rgba(255,255,255,.85); }
+  #nativeBtn {
+    flex: 1; min-height: 64px; border-radius: 18px; text-decoration: none;
+    background: linear-gradient(135deg, #ff6fa5, #ff9a62); color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 18px; font-weight: 800; box-shadow: 0 10px 26px rgba(255,111,165,.5);
+  }
+  #nativeBtn small { font-size: 11.5px; font-weight: 600; opacity: .92; margin-top: 2px; }
+  #nativeBtn:active { filter: brightness(1.12); }
+
+  /* ---------- 弹层 sheet ---------- */
+  .scrim {
+    position: fixed; inset: 0; z-index: 20; background: rgba(5,6,18,.55);
+    opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  .scrim.on { opacity: 1; pointer-events: auto; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+    max-height: 82dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: #171b36; border-radius: 22px 22px 0 0;
+    padding: 10px 18px calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 22px);
+    transform: translateY(105%); transition: transform .3s cubic-bezier(.32,.72,.24,1);
+    box-shadow: 0 -12px 40px rgba(0,0,0,.5);
+  }
+  .sheet.on { transform: translateY(0); }
+  .grab { width: 44px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.3); margin: 2px auto 12px; }
+  .sheet h2 { margin: 0 0 4px; font-size: 19px; }
+  .sheet .sub { margin: 0 0 14px; font-size: 13px; color: rgba(255,255,255,.72); line-height: 1.6; }
+  .sheetClose {
+    position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; border-radius: 50%;
+    background: rgba(255,255,255,.12); font-size: 17px; display: grid; place-items: center;
+  }
+
+  /* 姿势库网格 */
+  #poseGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  @media (min-width: 700px) { #poseGrid { grid-template-columns: repeat(4, 1fr); } .sheet { left: 50%; right: auto; width: min(680px, 100%); transform: translate(-50%,105%); } .sheet.on { transform: translate(-50%,0); } }
+  .poseCard {
+    border-radius: 16px; padding: 7px 7px 9px; text-align: center;
+    background: linear-gradient(180deg, #2a2f57, #1d2145);
+    border: 2px solid transparent; min-height: 44px;
+  }
+  .poseCard img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 11px; display: block; }
+  .poseCard .pn { font-size: 13.5px; font-weight: 800; margin-top: 4px; line-height: 1.35; }
+  .poseCard .ps { font-size: 11px; color: #ffb7d5; margin-top: 2px; line-height: 1.4; }
+  .poseCard.sel { border-color: #ff6fa5; background: linear-gradient(180deg, #4a2b4d, #2a2145); }
+
+  /* 调整面板 */
+  .ctlRow { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.09); }
+  .ctlRow label { width: 86px; flex: none; font-size: 14.5px; font-weight: 700; }
+  .ctlRow output { width: 48px; flex: none; text-align: right; font-size: 13px; color: #ffb7d5; font-variant-numeric: tabular-nums; }
+  input[type="range"] { flex: 1; height: 40px; accent-color: #ff6fa5; }
+  .switchRow { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 0 4px; }
+  .chip {
+    min-height: 46px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 700;
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25);
+  }
+  .chip.on { background: #ff6fa5; border-color: #ff6fa5; }
+  .hint { font-size: 12.5px; color: rgba(255,255,255,.68); line-height: 1.65; margin: 10px 0 0; }
+
+  /* 详情 / 说明 */
+  #detailImg { width: 100%; max-height: 48dvh; object-fit: cover; object-position: center 22%; border-radius: 16px; display: block; margin-bottom: 12px; }
+  .kv { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.09); font-size: 14.5px; line-height: 1.6; }
+  .kv b { width: 86px; flex: none; color: #ffb7d5; }
+  .tipBox {
+    background: rgba(255,111,165,.16); border: 1px solid rgba(255,111,165,.45);
+    border-radius: 14px; padding: 12px 14px; font-size: 15px; line-height: 1.65; margin: 12px 0;
+  }
+  .museBox {
+    background: linear-gradient(160deg, rgba(122,74,143,.42), rgba(255,111,165,.18));
+    border: 1px solid rgba(255,183,213,.5);
+    border-radius: 14px; padding: 13px 14px; margin: 0 0 6px;
+  }
+  .museBox .mh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 7px; }
+  .museBox .mt { font-size: 15px; font-weight: 800; }
+  .museBox .vibe {
+    font-size: 12px; font-weight: 700; color: #2a1638; background: #ffd3e8;
+    padding: 2px 9px; border-radius: 999px;
+  }
+  .museBox p { margin: 0 0 8px; font-size: 14.5px; line-height: 1.75; color: rgba(255,255,255,.95); }
+  .museBox p:last-child { margin-bottom: 0; }
+  .museBox .mlabel { color: #ffb7d5; font-weight: 800; }
+  .sheet h3 { margin: 20px 0 8px; font-size: 16px; }
+  .sheet ol, .sheet ul { margin: 0; padding-left: 22px; font-size: 14.5px; line-height: 1.85; color: rgba(255,255,255,.92); }
+  .sheet p.body { font-size: 14.5px; line-height: 1.8; color: rgba(255,255,255,.92); margin: 0 0 10px; }
+  .sheet a.src { color: #9fd8ff; }
+  code.k { background: rgba(255,255,255,.14); padding: 1px 7px; border-radius: 6px; font-family: inherit; font-weight: 700; }
+
+  /* 成片预览 */
+  #preview {
+    position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column;
+    background: rgba(5,6,18,.94); padding: calc(env(safe-area-inset-top,0px) + 16px) 18px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 18px);
+  }
+  #preview.on { display: flex; }
+  #preview img { flex: 1; min-height: 0; width: 100%; object-fit: contain; border-radius: 14px; }
+  #preview .row { display: flex; gap: 10px; margin-top: 14px; }
+  #preview .row > * {
+    flex: 1; min-height: 54px; border-radius: 14px; font-size: 16px; font-weight: 800;
+    display: grid; place-items: center; text-decoration: none;
+  }
+  #saveBtn { background: linear-gradient(135deg, #ff6fa5, #ff9a62); color: #fff; }
+  #againBtn { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); }
+  #preview .note { text-align: center; font-size: 12.5px; color: rgba(255,255,255,.7); margin-top: 10px; line-height: 1.6; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 190px; transform: translate(-50%, 10px); z-index: 40;
+    background: rgba(13,16,38,.92); border: 1px solid rgba(255,255,255,.3); color: #fff;
+    font-size: 14px; font-weight: 600; padding: 11px 18px; border-radius: 999px;
+    opacity: 0; pointer-events: none; transition: .25s; max-width: 88vw; text-align: center; line-height: 1.5;
+  }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  @media (prefers-reduced-motion: reduce) { .sheet, .scrim, #toast { transition: none; } }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <!-- 未开启摄像头时的示意背景 -->
+  <svg id="backdrop" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#2b2a63"/><stop offset=".45" stop-color="#7a4a8f"/>
+        <stop offset=".72" stop-color="#e87aa1"/><stop offset="1" stop-color="#f7b267"/>
+      </linearGradient>
+    </defs>
+    <rect width="400" height="800" fill="url(#sky)"/>
+    <g fill="#fff">
+      <circle cx="42" cy="70" r="2"/><circle cx="120" cy="44" r="1.6"/><circle cx="330" cy="60" r="2"/>
+      <circle cx="368" cy="130" r="1.6"/><circle cx="70" cy="150" r="1.5"/><circle cx="262" cy="36" r="1.8"/>
+      <circle cx="196" cy="88" r="1.4"/><circle cx="24" cy="220" r="1.4"/><circle cx="382" cy="230" r="1.5"/>
+    </g>
+    <circle cx="338" cy="104" r="24" fill="#ffe9c9"/>
+    <circle cx="330" cy="98" r="21" fill="#8a559c" opacity=".55"/>
+    <!-- 城堡剪影 -->
+    <g fill="#241d4e">
+      <rect x="150" y="430" width="100" height="220"/>
+      <rect x="104" y="486" width="52" height="164"/><rect x="244" y="486" width="52" height="164"/>
+      <rect x="66" y="540" width="40" height="110"/><rect x="294" y="540" width="40" height="110"/>
+      <path d="M200 268 L226 430 L174 430 Z"/>
+      <path d="M130 392 L156 486 L104 486 Z"/><path d="M270 392 L296 486 L244 486 Z"/>
+      <path d="M86 478 L106 540 L66 540 Z"/><path d="M314 478 L334 540 L294 540 Z"/>
+      <rect x="196" y="238" width="4" height="34"/>
+      <path d="M200 238 L226 246 L200 256 Z" fill="#ff6fa5"/>
+    </g>
+    <g fill="#ffd98a">
+      <rect x="192" y="470" width="16" height="26" rx="8"/><rect x="122" y="516" width="13" height="20" rx="6"/>
+      <rect x="265" y="516" width="13" height="20" rx="6"/><rect x="170" y="540" width="12" height="18" rx="6"/>
+      <rect x="218" y="540" width="12" height="18" rx="6"/><rect x="193" y="576" width="14" height="34" rx="7"/>
+    </g>
+    <rect y="648" width="400" height="152" fill="#1a1540"/>
+    <ellipse cx="200" cy="664" rx="230" ry="26" fill="#241d4e"/>
+    <g fill="#ffd98a" opacity=".85">
+      <circle cx="52" cy="676" r="3"/><circle cx="348" cy="676" r="3"/><circle cx="110" cy="700" r="2.4"/><circle cx="292" cy="700" r="2.4"/>
+    </g>
+  </svg>
+
+  <video id="video" playsinline muted autoplay></video>
+  <div id="grid"></div>
+  <div id="overlay" aria-hidden="true"></div>
+  <div id="alignFrame" aria-hidden="true"></div>
+  <canvas id="skeleton" aria-hidden="true"></canvas>
+  <div id="trackHud" hidden role="status" aria-live="polite">
+    <div id="trackScore">--<small>对齐分</small></div>
+    <div>
+      <div id="trackTitle">骨骼追踪准备中…</div>
+      <div id="trackHint">第一次用要加载一下，稍等几秒</div>
+    </div>
+    <button id="trackRetry">重试</button>
+  </div>
+  <div id="countdown"></div>
+  <div id="flash"></div>
+
+  <div id="topbar">
+    <div id="poseTitle">
+      <div id="poseName">城堡前转圈裙摆</div>
+      <span id="poseScene">奇幻童话城堡正面</span>
+      <div id="camStatusTop" role="status" aria-live="polite">摄像头还没开，点粉色按钮打开</div>
+    </div>
+    <button id="camTopBtn">开启摄像头</button>
+    <button class="roundBtn" id="helpBtn" aria-label="怎么用，还有快捷指令怎么建">?</button>
+  </div>
+
+  <button class="navArrow" id="prevPose" aria-label="上一个姿势">‹</button>
+  <button class="navArrow" id="nextPose" aria-label="下一个姿势">›</button>
+
+  <div id="startCard">
+    <h1>先打开摄像头</h1>
+    <p>手机架稳，照着半透明真人示范图站，边框变绿就是对齐了，再点「切原相机拍」。</p>
+    <div id="safariNote">点按钮后 Safari 会问要不要用摄像头，一定点「允许」。没弹出或还是黑的，看下面红色提示照着改。</div>
+    <button id="startBtn">开启摄像头，看画面</button>
+    <div id="camStatus" role="status" aria-live="polite">摄像头还没开</div>
+    <div id="trackStatus"></div>
+    <div id="camError" role="alert"></div>
+    <button class="fallbackBtn" id="camFallbackBtn">摄像头还是打不开？直接用原相机拍（没有叠加）</button>
+    <button class="skip" id="skipBtn">先不打开，看看有哪些姿势</button>
+  </div>
+
+  <div id="dock">
+    <button id="anglePill" aria-label="查看这个姿势怎么站、怎么做表情">
+      <div class="a1" id="angleLine"></div>
+      <div class="a2"><span id="tipLine"></span> <span class="more">怎么站、怎么做表情 ›</span></div>
+    </button>
+    <div id="toolRow">
+      <button class="tool" id="libraryBtn"><span class="ic">✿</span>选姿势</button>
+      <button class="tool" id="adjustBtn"><span class="ic">☰</span>调示范图</button>
+      <button class="tool" id="importBtn"><span class="ic">＋</span>用我的图</button>
+      <button class="tool" id="mirrorBtn"><span class="ic">⇋</span>左右翻</button>
+      <button class="tool on" id="trackBtn" aria-pressed="true"><span class="ic">◎</span>追踪</button>
+    </div>
+    <div id="actionRow">
+      <button id="timerBtn" aria-label="切换定时拍照秒数"><span id="timerVal">关</span><small>定时</small></button>
+      <div id="shutterWrap">
+        <button id="shutter" aria-label="用网页相机拍照"></button>
+        <span>网页拍</span>
+      </div>
+      <button id="flipBtn" aria-label="切换前后摄像头">⟳</button>
+      <a class="btn" id="nativeBtn" href="shortcuts://run-shortcut?name=%E6%89%93%E5%BC%80%E7%9B%B8%E6%9C%BA">
+        切原相机拍<small>人别动 · 拍出来最清楚</small>
+      </a>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+<input type="file" id="nativeCapture" accept="image/*" capture="environment" hidden>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- 姿势库 -->
+<section class="sheet" id="librarySheet" aria-label="选姿势">
+  <div class="grab"></div>
+  <button class="sheetClose" data-close aria-label="关闭">✕</button>
+  <h2>选一个姿势</h2>
+  <p class="sub">点一个姿势，真人示范图就会半透明地出现在画面上，你照着她的手脚头站就行。点画面两边的 ‹ › 也能换姿势。手指拖画面能挪示范图，两根手指捏一捏能放大缩小。每个姿势下面标了我的感觉：甜美、元气、清冷还是俏皮，按你今天的穿搭挑。</p>
+  <div id="poseGrid"></div>
+</section>
+
+<!-- 调整 -->
+<section class="sheet" id="adjustSheet" aria-label="调一调示范图">
+  <div class="grab"></div>
+  <button class="sheetClose" data-close aria-label="关闭">✕</button>
+  <h2>调一调示范图</h2>
+  <p class="sub">也可以直接在画面上拖示范图、两根手指捏着放大缩小。示范图越淡，越能看清你自己站得对不对；越实，越能看清她手脚怎么放。</p>
+  <div class="ctlRow">
+    <label for="opacityRange">示范图多淡</label>
+    <input type="range" id="opacityRange" min="15" max="95" value="60">
+    <output id="opacityOut">60%</output>
+  </div>
+  <div class="ctlRow">
+    <label for="sizeRange">示范图大小</label>
+    <input type="range" id="sizeRange" min="40" max="140" value="100">
+    <output id="sizeOut">100%</output>
+  </div>
+  <div class="switchRow">
+    <button class="chip" id="mirrorChip">⇋ 左右翻过来</button>
+    <button class="chip" id="gridChip">▦ 格子线（帮你对齐）</button>
+    <button class="chip" id="resetChip">⌖ 示范图回到中间</button>
+    <button class="chip" id="importChip">＋ 用我自己的图</button>
+    <button class="chip on" id="trackChip">◎ 骨骼追踪打分</button>
+  </div>
+  <p class="hint">你自己的图只在这台手机上显示，不会传出去、也不会存下来。想换掉它，回「选姿势」里随便点一个就行。骨骼追踪默认开着：它盯着你的手脚头，和示范图比对打分；关掉更省电，照着真人图站也一样。</p>
+</section>
+
+<!-- 站位详情 -->
+<section class="sheet" id="detailSheet" aria-label="怎么站、怎么做表情">
+  <div class="grab"></div>
+  <button class="sheetClose" data-close aria-label="关闭">✕</button>
+  <h2 id="detailName"></h2>
+  <p class="sub" id="detailScene"></p>
+  <img id="detailImg" alt="这个姿势的真人示范图">
+  <div class="tipBox" id="detailTip"></div>
+  <div class="museBox" id="museBox"></div>
+  <div id="detailKv"></div>
+  <p class="hint">切到原相机以后，示范图就没了，所以全靠你现在站好的位置：手机别碰、人别挪。画面边上记得留一点空，别贴边——网页里看到的范围和原相机拍到的可能差一点点。</p>
+</section>
+
+<!-- 说明 -->
+<section class="sheet" id="helpSheet" aria-label="使用说明">
+  <div class="grab"></div>
+  <button class="sheetClose" data-close aria-label="关闭">✕</button>
+  <h2>怎么用</h2>
+  <p class="sub">一句话：这个网页帮你站对位置、摆对姿势，最后用手机自带相机拍，画质最好。</p>
+  <ol>
+    <li>手机架在支架上或靠稳，固定别动；点「打开摄像头」，允许它用摄像头。</li>
+    <li>点「选姿势」挑一个，真人示范图会半透明地叠在画面上，拖一拖、放大缩小，让图里的人和你差不多大，再照着她的手脚头站。骨骼追踪会给你打对齐分，边框变绿就是对齐了。</li>
+    <li>记住脚踩在哪（找条地砖缝，或者放个小东西做记号），人不动、手机也不动。</li>
+    <li>点「切原相机拍」跳到手机自带相机，开定时，或者让同行的人帮你按快门。</li>
+  </ol>
+
+  <h3>先建一个快捷指令（只建一次）</h3>
+  <p class="body">「切原相机拍」按钮靠 iOS 快捷指令跳转，名字必须一字不差叫 <code class="k">打开相机</code>：</p>
+  <ol>
+    <li>打开「快捷指令」App（找不到就下拉搜索）。</li>
+    <li>点右上角「+」。</li>
+    <li>点「添加操作」，搜索框输入「打开 App」，点它。</li>
+    <li>点「App」两个字，在列表里选「相机」；把指令名字改成「打开相机」，点右上角「完成」。</li>
+  </ol>
+  <p class="body">建好后回这里点「切原相机拍」，应直接进相机 App。</p>
+
+  <h3>摄像头打不开怎么办？</h3>
+  <p class="body">点页面上方或中间的「开启摄像头」，Safari 应该会弹出询问，点「允许」。没弹出、或者点了没画面，按下面顺序查：</p>
+  <ol>
+    <li><b>先改这个网站的设置</b>：点 Safari 地址栏左边的图标（「大小」或滑杆图标）→「网站设置」→「摄像头」改成「允许」，然后刷新页面，再点「开启摄像头」。以前不小心点过「不允许」，Safari 就不会再问了，必须这样改回来。</li>
+    <li><b>再查手机总开关</b>：打开「设置」→「App」→「Safari」→「摄像头」选「允许」或「询问」（老系统在「设置」→「Safari」里）；再到「设置」→「隐私与安全性」→「相机」，确认 Safari 是打开的。开了「屏幕使用时间」限制的，也要把相机放行。</li>
+    <li><b>关掉正在用相机的 App</b>：相机、微信视频之类先退掉，再回来点开启。</li>
+    <li><b>如果提示「被外层页面拦住了」</b>：说明这个页面是被嵌在另一个页面里打开的，外层没给摄像头权限，<b>这个页面自己的代码改不了</b>，改手机设置也没用。解决办法：把链接直接粘贴到 Safari 地址栏打开（不要在微信、Muse 等 App 里点开）；如果直接打开还是被嵌套拦截，就只能在 Muse App 里用，或把页面导出成单个文件放到自己的 https 网站上打开。</li>
+  </ol>
+  <p class="body">实在开不了取景，也能先看姿势图记住站法，再用下面这个备用拍法直接唤起原相机拍，只是没有半透明叠加和打分。</p>
+
+  <h3>点了「切原相机拍」没反应？</h3>
+  <p class="body">快捷指令建好了还是没反应，<b>多半是被 Muse App 拦住了</b>：App 里内嵌的网页经常不让往外跳到别的 App，点下去就像没点一样。这不是你的快捷指令有问题，不用重建。</p>
+  <ul>
+    <li><b>最稳的办法：用 Safari 打开这个页面。</b>在 Muse 里通过分享把页面链接发给自己（比如发到微信文件传输助手），再复制到 Safari 打开；或者在 Muse 里找「在浏览器打开」。在 Safari 里点「切原相机拍」，就能直接进相机 App。建议在 Safari 里点分享按钮「添加到主屏幕」，以后点图标就能开，跟 App 一样。</li>
+    <li><b>不想折腾，就用下面这个备用拍法</b>：不用跳转，直接在这里唤起手机原相机拍照界面，画质和原相机一样，拍完照片回到这个页面，长按存进相册就行。</li>
+  </ul>
+  <button class="fallbackBtn" id="nativeCaptureBtn">直接用原相机拍（备用，不用跳转）</button>
+  <p class="body">注意：备用拍法打开原相机后，示范图叠加层就没了，所以先在取景画面里对齐站位、人别动，再点这个按钮拍。</p>
+
+  <h3>骨骼追踪打分：边框变绿就能拍</h3>
+  <p class="body">打开摄像头后，骨骼追踪会自动打开：画面上会出现贴着你身体的骨骼线，粉色虚线是示范图里她的姿势，白色线是你现在的姿势。上面那个分数，就是你的手脚头和她对得有多齐，满分 100。</p>
+  <ul>
+    <li><b>85 分以上</b>，取景边框会变绿，提示「对齐了，可以切原相机拍」。这时候人别动、手机别碰，直接点「切原相机拍」。</li>
+    <li><b>分数不够</b>，它会挑差得最多的地方提醒你，比如「右手再抬高一点」「左脚往外挪一点」，照着挪就行。一次只改一处，改完再看分数。</li>
+    <li><b>全身都进画面最准</b>，半身也能用，只是腿的分数会猜。画面里只追踪一个人，旁边别站人抢镜。</li>
+    <li><b>追踪的东西已经打包在这个页面里了</b>，不用再连国外的服务器。第一次打开页面时它会自动在后台加载（大约 15MB），画面上方会显示加载到哪一步了，等它说「骨骼追踪打开了」就行。加载失败会显示原因和「重试」按钮，点一下再试；实在加载不出来，照着真人示范图站一样能拍。迪士尼园内网络差，<b>提前一晚在酒店打开一次这个页面</b>，让它加载好，第二天就不用等了。</li>
+    <li>追踪一直开着会有点费电、手机也会发热，这是正常的。拍完一组就点「追踪」关掉，或者把页面切到后台，它就停了。</li>
+    <li>用你自己的图当参考时，它只画骨骼线、不打分——因为不知道你图里的人摆的是什么姿势。想打分就选姿势库里的姿势。</li>
+    <li>所有识别都在这台手机上算，不会把画面传到任何地方。</li>
+  </ul>
+
+  <h3>Muse 的迪士尼出片审美清单</h3>
+  <p class="body">这是我自己的口味，不一定对，但照着做基本不会翻车：</p>
+  <ol>
+    <li><b>人别占满画面。</b>头顶留一点天空和城堡，照片才有呼吸感——这就是常说的「留白」，说白了就是别把人塞太满。</li>
+    <li><b>动起来比站着摆好看。</b>转圈、走路、回头，头发和裙子飘起来，表情自己就松了。站得笔直对镜头笑，最容易僵。</li>
+    <li><b>光线比滤镜重要。</b>早上和下午 4 点以后光最柔，脸好看；正午太阳在头顶，眼睛睁不开、脸上全是阴影，能避就避。脸稍微朝亮的地方转一点。</li>
+    <li><b>背景越干净越好。</b>等路人走过去再拍，避开垃圾桶和路牌。背景乱，再好的姿势也救不回来。</li>
+    <li><b>前面放点东西，画面就有远有近。</b>比如让花丛或栏杆在画面边上糊成一片（这叫前景虚化，就是近的东西拍得模模糊糊），人一下子就突出来了。</li>
+    <li><b>连拍里挑一张。</b>别只拍一张就走。按住快门连拍，或者拍一小段视频再截一帧，十张里总有一张最自然。</li>
+    <li><b>穿浅色，身上只留一个亮色。</b>白、浅粉、浅蓝配蓝天和粉色城堡最干净；发箍和衣服呼应一个颜色就够了，全身都是高饱和的亮色会互相打架。</li>
+  </ol>
+  <p class="body">表情我也分了档，挑姿势时看它标的是哪种：<b>甜美</b>是抿嘴或小露齿、笑得温柔，配公主裙；<b>元气</b>是张嘴大笑、眼睛睁大，配日常穿搭和气球、街道；<b>清冷</b>是几乎不笑、眼神放远，配夜景和侧脸，看着更高级；<b>俏皮</b>是眨眼、歪头、嘟嘴，配彩色墙面。每个姿势的详情里我都写了我为什么推荐那种表情，你照着试一次就知道合不合你。</p>
+
+  <h3>表情速成：不僵硬的五招</h3>
+  <ul>
+    <li><b>先放松下巴</b>：拍照前张嘴打个小哈欠再闭上，下巴和嘴角的紧绷感就没了。</li>
+    <li><b>舌头轻抵上颚</b>：舌尖顶住上排牙齿后面，下颌线会更清晰，脸显小。</li>
+    <li><b>眼睛一起笑</b>：只动嘴角是假笑；想一件开心的事，让眼尾也弯起来。</li>
+    <li><b>动态比摆拍自然</b>：转圈、走路、回头这些动起来的姿势，表情自己会松。</li>
+    <li><b>连拍选帧</b>：原相机按住快门连拍，或拍视频截帧，十张里总有一张最自然。</li>
+  </ul>
+  <p class="body">每个姿势点进去，都有表情怎么做、一句好记的口诀，还有我自己的审美建议。拍之前看一眼，照着做就行。</p>
+
+  <h3>不想切原相机？在这儿也能拍</h3>
+  <p class="body">点中间那个圆按钮就能拍，还能开 3 / 5 / 10 秒定时，方便你跑回示范图的位置站好。拍完点「保存图片」，或者长按照片存进相册。</p>
+
+  <h3>有几个事得先说清</h3>
+  <ul>
+    <li>在网页里拍，等于从视频里截一张图，清楚程度、晚上拍的效果、背景糊成一片的那种人像感，都不如手机自带相机。晚上和烟花的时候，记得切原相机。</li>
+    <li>网页里换不了 0.5 倍超广角和 2 倍放大，基本只能用平时那个镜头。想拍全身，就退远一点站。</li>
+    <li>切到原相机后示范图就没了，站哪全靠刚才记住的位置。画面边上留一点空，别贴边。</li>
+    <li>摄像头要在 Safari 里点允许才能用。所有画面只在这台手机上，不会把你的照片传到任何地方。</li>
+  </ul>
+
+  <h3>这些姿势和站法参考了哪儿</h3>
+  <p class="body">
+    <a class="src" href="https://k.sina.cn/article_7879777377_1d5abdc6106801nzci.html?from=travel" target="_blank" rel="noopener">上海迪士尼拍照机位整理</a> ·
+    <a class="src" href="https://sg.trip.com/moments/detail/shanghai-2-127129038/" target="_blank" rel="noopener">人少出片的 8 个机位</a> ·
+    <a class="src" href="https://www.camilamontreal.com/blog/en/how-to-take-solo-photos-at-disney/" target="_blank" rel="noopener">迪士尼单人拍照技巧（英文）</a>
+  </p>
+</section>
+
+<!-- 成片预览 -->
+<div id="preview" role="dialog" aria-label="成片预览">
+  <img id="previewImg" alt="刚拍的照片">
+  <div class="row">
+    <button id="againBtn">重拍</button>
+    <a id="saveBtn" href="#" download="disney-pose.jpg">保存图片</a>
+  </div>
+  <div class="note">点保存会存到「文件」里；想放进相册，长按上面的照片，选「存储到照片」就行。</div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 部署版：13 张真人示范图以 base64 文本形式打包（assets-b64/poses.js），
+     仓库里只有文本文件，CDN 直接打开也能显示。 -->
+<script src="assets-b64/poses.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- 姿势库 ---------- */
+  var POSES = [
+    {
+      name: "城堡前转圈裙摆", scene: "奇幻童话城堡正面 · 奇想花园",
+      tip: "慢慢转圈，让裙摆和头发飘起来，连拍里挑最自然的一张——动起来就不僵。",
+      expr: "闭眼享受笑：眼睛轻轻闭上或半眯看向斜上方，嘴角自然上扬露一点牙，眉毛放松、脸颊随笑意抬起，头微微后仰",
+      mantra: "转起来先别管镜头，听到快门声再睁眼笑",
+      height: "手机举到膝盖那么高（约 0.5 米），稍微往上抬着拍",
+      angle: "手机放低、往上拍：腿显长，整座城堡也能拍进去",
+      dist: "退后走 4–5 步（约 3 米），太近头会显大，城堡也拍不全",
+      frame: "人站在画面下半部分正中间，头顶上面留给城堡尖顶和天空",
+      bg: "下午 4 点左右光线最柔；背景人多就等一波人流过去再转"    },
+    {
+      name: "气球下举手够气球", scene: "米奇大街气球摊",
+      tip: "站到气球串正下方，一只手高高举起像要够气球，仰头笑，另一只手叉腰。",
+      expr: "仰头惊喜笑：眼睛睁大看向气球，嘴巴微张露齿像「哇」，眉毛轻轻上挑，头仰起来，下巴到脖子的线条就出来了",
+      mantra: "先盯着气球数一二三，最后一秒看回镜头笑",
+      height: "手机举到腰下面一点（约 0.7 米），明显往上抬着拍",
+      angle: "往上拍：气球铺满画面上半部分，身后的路人也顺带避开了",
+      dist: "离手机走 3–4 步（约 2.5 米），人占画面下面三分之二",
+      frame: "人站在中间偏下，气球从头顶上方散开，别挡住脸",
+      bg: "晴天去；请工作人员把气球举高一点，色彩直接拉满"    },
+    {
+      name: "回头看镜头", scene: "城堡侧面花坛小道 / 米奇红绿灯",
+      tip: "身体朝前走、只回头看镜头，头发甩到一侧，像被叫住的瞬间。",
+      expr: "回眸微笑：眼神从侧前方扫回镜头，嘴唇轻抿微笑不露齿，眉眼放松，下巴稍微收一点、脸转个 45 度",
+      mantra: "眼睛先看别处，快门前一秒转回镜头笑",
+      height: "手机举到胸口高（约 1.3 米），平着拍",
+      angle: "平着拍，人稍微侧一点：肩膀侧对镜头，脸转回来",
+      dist: "离手机走 4 步（约 3 米），全身都能拍进去",
+      frame: "人站在画面右边三分之一处，左边留给花坛和城堡",
+      bg: "让花丛在前面糊成一片、城堡在后面也糊一点，人就突出来了；小镇米奇红绿灯下过马路回头拍也好看"    },
+    {
+      name: "扶栏杆看城堡", scene: "城堡前红色栏杆 / 湖边",
+      tip: "一手轻扶栏杆，侧身望向城堡不看镜头，另一只手撩头发，安静有故事感。",
+      expr: "安静眺望：目光落在城堡尖塔上不看镜头，嘴角淡淡上扬，眉毛舒展，侧脸转 45 度、下巴稍微抬一点",
+      mantra: "假装在等花车开始，眼神放远，脸就松了",
+      height: "手机举到胸口高（约 1.3 米），平着拍",
+      angle: "从侧面平着拍：人和城堡都在画面里，栏杆斜着伸过去，眼睛会顺着它看到城堡",
+      dist: "离手机走 3–4 步（约 2.5 米）",
+      frame: "人站在画面左边三分之一处，你看的方向留出空位给城堡，别把画面塞满",
+      bg: "入口附近的红栏杆很上镜；清晨或花车时段人最少"    },
+    {
+      name: "旋转木马前侧身", scene: "幻想曲旋转木马 · 夜景",
+      tip: "侧身站，一手扶木马柱子回望镜头，让灯光在身后虚化成光斑。",
+      expr: "温柔侧脸微笑：眼睛看向木马灯光再慢慢转回镜头，闭嘴微笑，脸颊放松，头稍微低一点，侧脸转 45 度",
+      mantra: "先看灯、再看镜头，笑意留一半最温柔",
+      height: "手机举到胸口高（约 1.3 米），平着拍",
+      angle: "平着拍侧身：人拍清楚，身后的灯糊成小圆点；让灯光从侧后面打过来，头发边上会有一圈亮边",
+      dist: "离手机走 3 步（约 2 米），拍半身或全身都行",
+      frame: "人站在画面左边三分之一处，右边留给亮着灯的木马",
+      bg: "等天黑、木马亮灯了再拍；晚上网页拍出来糊，这张一定要切原相机"    },
+    {
+      name: "走路抓拍", scene: "米奇大街 / 疯狂动物城街道",
+      tip: "假装往前走原地踏步，手臂自然摆动，眼睛看向侧前方，连拍抓最松弛的一步。",
+      expr: "自然大笑：眼睛看向侧前方像和朋友说话，露齿笑但别张太大，眉毛放松，头随步子轻轻晃",
+      mantra: "边走边默念一句好笑的话，笑出来那帧最自然",
+      height: "手机举到腰那么高（约 1 米），稍微往上抬一点",
+      angle: "手机放低一点平着拍：步子显大，腿也显长",
+      dist: "离手机走 4–5 步（约 3 米），脚下面留一点地面",
+      frame: "人站在中间，头顶留四分之一画面给街道和招牌",
+      bg: "动物城街道颜色很鲜艳，朱迪墙、市政厅前都好拍；别正午拍，太阳在头顶脸上全是阴影"    },
+    {
+      name: "托腮比心", scene: "米奇大街圣诞树 / 商店玩偶墙",
+      tip: "半身近景：一手托腮、一手在脸边比小爱心，头微微歪向托腮那侧。",
+      expr: "嘟嘴或眨眼：双眼看镜头，一只眼轻轻眨一下，嘴巴嘟起或抿嘴笑，脸颊鼓一点，头歪向托腮那侧微低头",
+      mantra: "先嘟嘴再眨眼，连拍里挑最甜的一张",
+      height: "手机举到眼睛那么高或再高一点（约 1.5 米），稍微往下拍，脸显小",
+      angle: "平着拍、稍微往下一点：脸在画面上三分之一处，发箍别被裁掉",
+      dist: "离手机走 2 步（约 1.5 米），拍到腰就行",
+      frame: "脸放在画面上三分之一处，身后让圣诞树或玩偶墙铺满",
+      bg: "圣诞季大树前人多，站到侧面，让树当背景；玩偶墙颜色也很好看"    },
+    {
+      name: "提裙摆行礼", scene: "奇想花园 · 城堡正前方",
+      tip: "双手轻轻提起裙摆两侧，一脚后撤微屈膝，低头行个公主礼再抬头笑。",
+      expr: "害羞公主笑：先低头垂眼，抬头时眼睛弯起来看镜头，抿嘴微笑，眉毛放松，头微低显脸小",
+      mantra: "低头行礼数两秒，抬头那一瞬间笑",
+      height: "手机举到膝盖和腰之间（约 0.7 米），稍微往上拍",
+      angle: "往上拍：裙摆展开显大，城堡在头顶上方能完整露出来",
+      dist: "退后走 4 步（约 3 米），裙摆两边别跑出画面",
+      frame: "人站在中间偏下，城堡尖顶正好在你头顶上方",
+      bg: "穿浅色或公主风裙子最搭；下午光线柔和的时候拍"    },
+    {
+      name: "靠墙一脚点地", scene: "米奇大街商店墙 / 动物城墙面",
+      tip: "背靠墙，一脚脚尖点地、膝盖微弯，双手背在身后或一手扶发箍，甜酷都行。",
+      expr: "甜酷微笑：眼神直视镜头带一点拽，嘴角单侧上扬，眉毛微微挑起一边，下巴微收、脸侧转 30 度",
+      mantra: "下巴收一点、眼神定住，笑只给一半",
+      height: "手机举到腰那么高（约 1 米），平着拍、稍微往上一点",
+      angle: "平着拍：墙当干净背景，人和墙之间留一点影子，画面不死板",
+      dist: "离手机走 3–4 步（约 2.5 米）",
+      frame: "人靠画面一侧站，另一侧留给墙上的招牌或涂鸦",
+      bg: "入园两侧商店墙、生肖墙都好拍；正午墙面反光刺眼，就换到阴凉那一面"    },
+    {
+      name: "举发箍过头顶", scene: "奇想花园草坪边 / 城堡侧面",
+      tip: "双手把发箍举过头顶展示，踮起脚尖，眼睛看发箍，元气感拉满。",
+      expr: "元气惊喜笑：眼睛睁大看向举起的发箍，嘴巴张开露齿笑，眉毛上挑，头仰起看发箍",
+      mantra: "盯着发箍喊一声耶，表情自己就出来了",
+      height: "手机举到腰那么高（约 1 米），稍微往上抬一点",
+      angle: "稍微往上拍：手臂和发箍伸向天空，画面有远有近",
+      dist: "离手机走 3–4 步（约 2.5 米），手别跑出画面",
+      frame: "人站在中间，发箍在画面上四分之一处，身后留城堡或蓝天",
+      bg: "刚买完发箍，在商店门口就能拍；如果背对着光脸会黑，把脸朝亮的地方转一点"    },
+    {
+      name: "台阶侧坐", scene: "城堡台阶 / 彩色长椅",
+      tip: "侧坐在台阶上，双腿斜伸向一侧，一手撑在身后，另一手扶发箍看镜头。",
+      expr: "慵懒微笑：眼神看镜头或飘向远处，闭嘴微笑嘴角上扬，脸颊放松，头微歪靠向扶发箍的手",
+      mantra: "肩膀先沉下去再笑，整个人就松弛了",
+      height: "坐下后手机和你眼睛差不多高（约 0.9 米），平着拍",
+      angle: "平着拍：腿斜着伸出去显长，别正对镜头盘腿，那样显宽",
+      dist: "离手机走 3 步（约 2 米），脚尖别跑出画面",
+      frame: "人占画面下半部分，头顶留给身后的建筑",
+      bg: "彩色长椅、爱心王座都好看；坐下前先把裙子整理好"    },
+    {
+      name: "背对镜头看城堡", scene: "城堡正面 · 黄昏到烟花前",
+      tip: "背对镜头站，一手举高比耶或张开双臂，头发和发箍是主角，不用管表情。",
+      expr: "不用管表情：背对镜头只露侧脸的边，头微仰看城堡，发丝和发箍就是主角",
+      mantra: "把脸交给城堡，你只负责张开手臂",
+      height: "手机举到腰那么高（约 1 米），稍微往上拍",
+      angle: "往上拍背影：人小小的，城堡和天空占大半画面",
+      dist: "离手机走 5 步（约 3.5 米），人只占画面下面三分之一",
+      frame: "人站在中间偏下，城堡尖顶对准画面正中间",
+      bg: "黄昏和放烟花时最有感觉；这张切原相机，网页晚上拍出来糊"    },
+    {
+      name: "叉腰踮脚歪头", scene: "疯狂动物城朱迪墙 / 生肖墙",
+      tip: "一手叉腰、一脚踮起脚尖，头歪向叉腰的反方向，俏皮站姿哪面墙都能用。",
+      expr: "俏皮眨眼笑：眼睛看镜头，一只眼眨一下，露齿笑，眉毛一边挑起，头歪向叉腰反方向",
+      mantra: "叉腰、踮脚、歪头、眨眼，四步一气呵成",
+      height: "手机举到腰那么高（约 1 米），平着拍、稍微往上一点",
+      angle: "稍微往上拍：踮脚加上手机放低，整个人立刻显高",
+      dist: "离手机走 3–4 步（约 2.5 米）",
+      frame: "人站在墙面图案旁边的空位上，别挡住朱迪的脸",
+      bg: "动物城颜色很鲜艳，穿浅色更显眼；生肖墙就选自己属相那块拍"    }
+  ];
+
+
+  /* ---------- Muse 的审美建议与表情偏好（与 POSES 一一对应） ---------- */
+  var MUSE_NOTES = [
+    { vibe: "公主感 · 甜美（笑得中等）",
+      muse: "我会让你只占画面下半部分，上面一半留给城堡和天空，城堡尖顶上面再留一小片天，别贴边。下午 4 点以后阳光斜着打过来，裙摆转起来有明有暗，最好。穿浅色裙子配蓝天粉城堡最干净，发箍选一个和裙子呼应的颜色就行。双臂打开、裙摆张开，整个人像一个大扇形，头发往转圈的反方向飘，画面就有风了。",
+      expr: "这一张我最喜欢闭眼笑，不看镜头。看着像你真的在玩、不是摆给人看，故事感一下就有了；睁眼盯镜头反而容易僵。" },
+    { vibe: "元气 · 笑得放开",
+      muse: "气球占画面上三分之一、你占下三分之二，脸千万别被气球挡住。晴天拍，阳光打在脸上，气球颜色才透亮。气球已经够花了，你穿白色或浅粉就好，别再穿大花纹。举起的那只手臂斜着指向气球，眼睛会顺着手看上去，画面就活了。",
+      expr: "这张就得张嘴惊喜笑，抿嘴会把气球的热闹压下去。元气感就是要笑得放开，眼睛睁大看气球。" },
+    { vibe: "电影感 · 甜美偏清冷（笑得轻）",
+      muse: "人站在画面右边三分之一，左边留给花坛和城堡——人别占满，画面才有呼吸感。让花丛在前面糊成一片，你就从背景里跳出来了。头发甩向镜头反方向，甩出一道弧线，比垂着好看。光线选侧面来的，半边脸亮一点，轮廓更立体。",
+      expr: "回头这张，我的习惯是眼神先定住半秒、再弯嘴角。先笑再回头容易假，先看住镜头再笑，像被叫住的惊喜，特别自然。" },
+    { vibe: "安静 · 清冷（几乎不笑）",
+      muse: "你看的方向要留出空位给城堡，人站在左边三分之一就好。栏杆斜着伸向城堡，眼睛会顺着它走，这条斜线是这张照片的骨架。衣服选素一点的，城堡已经够梦幻了，你越安静越显气质。清晨或花车时段人少，背景干净最重要。",
+      expr: "不看镜头、淡淡笑，我觉得比露齿大笑高级。这张要的是「在等花车」的安静，笑太满就破坏了。" },
+    { vibe: "温柔电影感 · 清冷（笑得轻）",
+      muse: "人占左边三分之一，右边的木马灯糊成一个个小圆点，照片立刻有电影感。让灯光打在你半边脸上，另一边暗一点，脸就有层次；千万别开闪光灯直打脸，会把夜景拍没。穿浅色衣服能接住灯光，深色衣服容易和夜色糊在一起。",
+      expr: "夜景我偏爱侧脸抿嘴笑，不露齿。灯光下露齿大笑容易过曝又显吵，抿嘴微笑温柔又高级。" },
+    { vibe: "元气 · 自然大笑",
+      muse: "脚下面留一点地面、头顶留四分之一给街道招牌，步子迈大一点，腿斜着伸出去，整个人是动的。手臂和腿反方向摆，像真的在走。动物城街道颜色很浓，你穿浅色最跳出来；避开正午，街道的阴影会把脸切碎。",
+      expr: "看侧前方大笑，像在和朋友说话，别看镜头。走路抓拍的精髓就是「没在拍照」的感觉，笑出声那帧最好。" },
+    { vibe: "甜美 · 俏皮（笑得中等）",
+      muse: "脸放在画面上三分之一，背景铺满圣诞树或玩偶墙，但别让背景的颜色抢过脸。手机稍微举高往下拍，脸显小、下巴线条也出来。发箍和衣服呼应一个颜色就够，全身粉反而显土——这是我的一点私心。",
+      expr: "眨眼和嘟嘴选一个做，别两个一起上，会用力过猛。我个人更爱抿嘴加眨眼，甜但不腻。" },
+    { vibe: "公主感 · 甜美（笑得轻）",
+      muse: "裙摆展开占满画面下半部分的宽度，城堡尖顶上方留一小片天空。双手提裙摆、裙子张开，整个人像个倒三角形，特别有公主范儿。浅色蓬蓬裙最搭这张，鞋子露出来一点点就好。下午光柔的时候拍，裙摆的褶子有明有暗才好看。",
+      expr: "先低头行礼、再抬头害羞笑，这个先后顺序很重要。直接抬头笑是摆拍，低头再抬头就像真的在行礼，甜度翻倍。" },
+    { vibe: "甜酷 · 清冷俏皮（笑得轻）",
+      muse: "人靠画面一侧站，另一侧留墙面，干净利落。点地的那只脚和站直的腿围出一个小三角形，站姿立刻不呆。墙面颜色鲜艳就穿黑白，墙面素就穿亮一点，总之别和墙撞成一片。在阴凉那面拍，皮肤颜色最均匀。",
+      expr: "单侧嘴角上扬、眼神定住，笑只给一半。这张我喜欢带点拽的甜酷感，全笑就变成普通游客照了。" },
+    { vibe: "元气 · 笑得放开",
+      muse: "发箍举在画面上四分之一处，上面再留一点蓝天，别贴顶边。双臂张成 V 字，整个人往上伸，特别有活力。蓝天当背景时，深色发箍最醒目；如果发箍是浅粉，就找城堡或绿树当背景，不然会糊在天里。",
+      expr: "盯着发箍喊一声「耶」再拍，张嘴大笑最对味。这张是刚买到发箍的快乐，收着笑反而假。" },
+    { vibe: "慵懒温柔 · 清冷（笑得轻）",
+      muse: "双腿斜着伸向画面一角，是一条好看的斜线，腿也显长。头顶留给身后的建筑，人占下半部分就好。撑在身后的那只手让肩膀沉下去，整个人就松弛了。彩色椅子已经够鲜艳，衣服素一点，裙摆铺开别堆成一团。",
+      expr: "眼神看镜头或飘向远处都行，我偏爱飘远的那种，淡淡笑。慵懒感靠的就是「不使劲」，笑太满就没了。" },
+    { vibe: "电影感 · 清冷（不用露脸）",
+      muse: "人只占画面下面三分之一，小小的，城堡和天空占大半，这张要的就是「人在童话里」的感觉。黄昏拍，天空是粉紫色的，头发和发箍的轮廓要清楚。穿浅色，在暗下来的背景里你会发光一样跳出来。双臂张开像拥抱城堡，比比耶更有氛围。",
+      expr: "这张不用管表情，背对镜头最有想象空间。看照片的人会自己脑补你的笑，比直接露脸更有故事。" },
+    { vibe: "俏皮 · 元气（笑得中等偏放开）",
+      muse: "站在墙面图案旁边的空位上，别挡住朱迪的脸，你和她同框才有意思。叉腰的手臂围出三角形，踮起的脚让腿成斜线，站姿一下子俏皮起来。墙颜色很饱和，你穿浅色最显眼；手机放低一点拍，比例立刻拉长。",
+      expr: "眨眼加露齿笑，头歪向叉腰的反方向。这张就是要俏皮，表情做满一点没关系，墙面这么热闹，压得住。" }
+  ];
+
+  /* 示范图是 base64 文本（assets-b64/poses.js 已在页面脚本前加载），拼成 data URI 显示 */
+  var POSE_IMGS = [];
+  for (var pi = 1; pi <= 13; pi++) {
+    var pkey = "pose-" + (pi < 10 ? "0" : "") + pi;
+    POSE_IMGS.push(window.__B64__ && window.__B64__[pkey]
+      ? "data:image/jpeg;base64," + window.__B64__[pkey] : "");
+  }
+
+  /* ---------- 状态 ---------- */
+  var state = {
+    pose: 0, custom: false, opacity: 0.6, size: 1, x: 0, y: 0,
+    mirror: false, grid: false, facing: "environment", stream: null,
+    timer: 0, busy: false,
+    trackOn: true, trackReady: false, trackLoading: false, trackFailed: false,
+    scoreEma: null, aligned: false, customUrl: null
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var overlay = $("overlay"), video = $("video"), stage = $("stage");
+
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("on");
+    clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("on"); }, 2600);
+  }
+
+  /* ---------- 姿势渲染 ---------- */
+  function applyOverlay() {
+    var sx = state.size * (state.mirror ? -1 : 1);
+    overlay.style.transform =
+      "translate(-50%,-50%) translate(" + state.x + "px," + state.y + "px) scale(" + sx + "," + state.size + ")";
+    overlay.style.opacity = state.opacity;
+    /* 粉色骨骼和示范图共用同一变换：拖动/缩放/左右翻时同一帧重画，
+       摄像头没开、没检测到人时也不会留在旧位置。 */
+    if (typeof skel !== "undefined" && skel && state.trackReady) drawScene(lastLandmarks);
+  }
+  function selectPose(i, silent) {
+    state.pose = (i + POSES.length) % POSES.length;
+    state.custom = false;
+    state.scoreEma = null; state.aligned = false;
+    var p = POSES[state.pose];
+    overlay.innerHTML = '<img src="' + POSE_IMGS[state.pose] + '" alt="">';
+    $("poseName").textContent = p.name;
+    $("poseScene").textContent = p.scene;
+    $("angleLine").textContent = "◎ " + p.height + " · " + p.dist;
+    $("tipLine").textContent = p.tip;
+    var cards = document.querySelectorAll(".poseCard");
+    for (var k = 0; k < cards.length; k++) cards[k].classList.toggle("sel", k === state.pose);
+    applyOverlay();
+    if (!silent) toast(p.name + " · " + p.scene);
+  }
+  var grid = $("poseGrid");
+  POSES.forEach(function (p, i) {
+    var b = document.createElement("button");
+    b.className = "poseCard";
+    b.setAttribute("aria-label", "选择姿势：" + p.name);
+    b.innerHTML = '<img src="' + POSE_IMGS[i] + '" alt="' + p.name + '真人示范图" loading="lazy" decoding="async">' + '<div class="pn">' + p.name + '</div><div class="ps">' + p.scene + '</div><div class="ps">' + MUSE_NOTES[i].vibe + "</div>";
+    b.addEventListener("click", function () { selectPose(i); closeSheets(); });
+    grid.appendChild(b);
+  });
+  $("prevPose").addEventListener("click", function () { selectPose(state.pose - 1); });
+  $("nextPose").addEventListener("click", function () { selectPose(state.pose + 1); });
+
+  /* ---------- 弹层 ---------- */
+  var scrim = $("scrim");
+  var sheets = ["librarySheet", "adjustSheet", "detailSheet", "helpSheet"];
+  function openSheet(id) {
+    sheets.forEach(function (s) { $(s).classList.toggle("on", s === id); });
+    scrim.classList.add("on");
+  }
+  function closeSheets() {
+    sheets.forEach(function (s) { $(s).classList.remove("on"); });
+    scrim.classList.remove("on");
+  }
+  scrim.addEventListener("click", closeSheets);
+  document.querySelectorAll("[data-close]").forEach(function (b) {
+    b.addEventListener("click", closeSheets);
+  });
+  $("libraryBtn").addEventListener("click", function () { openSheet("librarySheet"); });
+  $("adjustBtn").addEventListener("click", function () { openSheet("adjustSheet"); });
+  $("helpBtn").addEventListener("click", function () { openSheet("helpSheet"); });
+  $("anglePill").addEventListener("click", function () {
+    if (state.custom) {
+      $("detailImg").src = state.customUrl || "";
+      $("detailImg").style.display = state.customUrl ? "block" : "none";
+      $("detailName").textContent = "我的参考图";
+      $("detailScene").textContent = "用你自己的图当示范图";
+      $("detailTip").textContent = "把人站进参考图里的人物位置，大小对齐后再切原相机。";
+      $("museBox").innerHTML =
+        '<div class="mh"><span class="mt">Muse 的审美建议</span></div>' +
+        "<p>用自己的图时我提醒一句：人别占满画面，头顶留一点天空或建筑；背景等路人走过去再拍；连拍几张挑最自然的。这三条做到，参考图再普通也出片。</p>";
+      $("detailKv").innerHTML =
+        '<div class="kv"><b>怎么对齐</b><span>先调示范图大小，让图里的人和你差不多高，再拖动位置重合</span></div>' +
+        '<div class="kv"><b>边上留空</b><span>画面边缘留一点空，切原相机后拍到的范围可能差一点</span></div>';
+    } else {
+      var p = POSES[state.pose];
+      $("detailImg").src = POSE_IMGS[state.pose];
+      $("detailImg").style.display = "block";
+      $("detailName").textContent = p.name;
+      $("detailScene").textContent = p.scene;
+      $("detailTip").textContent = "✦ " + p.tip;
+      var mn = MUSE_NOTES[state.pose];
+      $("museBox").innerHTML =
+        '<div class="mh"><span class="mt">Muse 的审美建议</span><span class="vibe">' + mn.vibe + "</span></div>" +
+        "<p>" + mn.muse + "</p>" +
+        '<p><span class="mlabel">表情我会这样选：</span>' + mn.expr + "</p>";
+      $("detailKv").innerHTML =
+        '<div class="kv"><b>表情怎么做</b><span>' + p.expr + "</span></div>" +
+        '<div class="kv"><b>表情口诀</b><span>「' + p.mantra + "」</span></div>" +
+        '<div class="kv"><b>手机举多高</b><span>' + p.height + "</span></div>" +
+        '<div class="kv"><b>手机怎么拍</b><span>' + p.angle + "</span></div>" +
+        '<div class="kv"><b>人站多远</b><span>' + p.dist + "</span></div>" +
+        '<div class="kv"><b>人站画面哪</b><span>' + p.frame + "</span></div>" +
+        '<div class="kv"><b>背景注意</b><span>' + p.bg + "</span></div>";
+    }
+    openSheet("detailSheet");
+  });
+
+  /* ---------- 调整控件 ---------- */
+  $("opacityRange").addEventListener("input", function (e) {
+    state.opacity = e.target.value / 100;
+    $("opacityOut").textContent = e.target.value + "%";
+    applyOverlay();
+  });
+  $("sizeRange").addEventListener("input", function (e) {
+    state.size = e.target.value / 100;
+    $("sizeOut").textContent = e.target.value + "%";
+    applyOverlay();
+  });
+  function setMirror(v) {
+    state.mirror = v;
+    $("mirrorBtn").classList.toggle("on", v);
+    $("mirrorChip").classList.toggle("on", v);
+    applyOverlay();
+  }
+  $("mirrorBtn").addEventListener("click", function () { setMirror(!state.mirror); });
+  $("mirrorChip").addEventListener("click", function () { setMirror(!state.mirror); });
+  $("gridChip").addEventListener("click", function () {
+    state.grid = !state.grid;
+    $("grid").classList.toggle("on", state.grid);
+    $("gridChip").classList.toggle("on", state.grid);
+  });
+  $("resetChip").addEventListener("click", function () {
+    state.x = 0; state.y = 0; state.size = 1;
+    $("sizeRange").value = 100; $("sizeOut").textContent = "100%";
+    applyOverlay(); toast("示范图回到画面中间了");
+  });
+
+  /* ---------- 导入参考图 ---------- */
+  var fileInput = $("fileInput");
+  function pickFile() { fileInput.click(); }
+  $("importBtn").addEventListener("click", pickFile);
+  $("importChip").addEventListener("click", pickFile);
+  fileInput.addEventListener("change", function () {
+    var f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    var url = URL.createObjectURL(f);
+    overlay.innerHTML = "";
+    var img = document.createElement("img");
+    img.src = url; img.alt = "你导入的姿势图";
+    overlay.appendChild(img);
+    state.custom = true;
+    state.customUrl = url;
+    state.scoreEma = null; state.aligned = false;
+    $("poseName").textContent = "我的参考图";
+    $("poseScene").textContent = "用你自己的图当示范图";
+    $("angleLine").textContent = "◎ 拖画面挪位置 · 两根手指捏着调大小";
+    $("tipLine").textContent = "把人站进参考图里的人物位置再切原相机。";
+    document.querySelectorAll(".poseCard").forEach(function (c) { c.classList.remove("sel"); });
+    closeSheets(); applyOverlay();
+    toast("你的图已经放上去了，只在这台手机上显示");
+    fileInput.value = "";
+  });
+
+  /* ---------- 拖动 / 捏合 ---------- */
+  var pointers = {};
+  var dragStart = null, pinchStart = null;
+  stage.addEventListener("pointerdown", function (e) {
+    if (e.target.closest("#dock, #topbar, .navArrow, #startCard")) return;
+    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var ids = Object.keys(pointers);
+    if (ids.length === 1) {
+      dragStart = { x: e.clientX, y: e.clientY, ox: state.x, oy: state.y };
+    } else if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      pinchStart = { d: Math.hypot(a.x - b.x, a.y - b.y), size: state.size };
+      dragStart = null;
+    }
+  });
+  stage.addEventListener("pointermove", function (e) {
+    if (!pointers[e.pointerId]) return;
+    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    var ids = Object.keys(pointers);
+    if (ids.length === 2 && pinchStart) {
+      var a = pointers[ids[0]], b = pointers[ids[1]];
+      var d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchStart.d > 0) {
+        state.size = Math.min(1.6, Math.max(0.35, pinchStart.size * d / pinchStart.d));
+        $("sizeRange").value = Math.round(state.size * 100);
+        $("sizeOut").textContent = Math.round(state.size * 100) + "%";
+        applyOverlay();
+      }
+    } else if (ids.length === 1 && dragStart) {
+      state.x = dragStart.ox + (e.clientX - dragStart.x);
+      state.y = dragStart.oy + (e.clientY - dragStart.y);
+      applyOverlay();
+    }
+  });
+  function endPointer(e) {
+    delete pointers[e.pointerId];
+    if (Object.keys(pointers).length === 0) { dragStart = null; pinchStart = null; }
+  }
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
+
+  /* ---------- 摄像头 ----------
+     Safari 公开链接打不开取景，常见根源不是约束太严，而是：
+     1) 以前点过「不允许」，Safari 不再询问（NotAllowedError）；
+     2) 页面被外层 iframe 嵌套且外层没给 camera 权限策略，
+        getUserMedia 同样报 NotAllowedError，页面代码改不了外层；
+     3) 非 https / 内嵌 WebView 没有 mediaDevices。
+     所以这里：点击同步发起（不被异步打断）、约束逐级放宽重试、
+     错误按原因分类用大白话说明，并显示错误代码方便回传排查。 */
+  var camBusy = false;
+  function inFrame() {
+    try { return window.self !== window.top; } catch (e) { return true; }
+  }
+  function policyBlocksCamera() {
+    /* 能查到权限策略时才下结论；Safari 多数版本查不到，返回 null 表示不知道 */
+    try {
+      var pp = document.permissionsPolicy || document.featurePolicy;
+      if (pp && pp.allowsFeature) return !pp.allowsFeature("camera");
+    } catch (e) { /* 忽略 */ }
+    return null;
+  }
+  function setCamStatus(msg) {
+    $("camStatus").textContent = msg;
+    $("camStatusTop").textContent = msg.length > 16 ? msg.slice(0, 16) + "…" : msg;
+  }
+  function setCamButtons(busy, on) {
+    camBusy = busy;
+    var top = $("camTopBtn"), start = $("startBtn");
+    top.hidden = !!on;
+    top.disabled = busy;
+    start.disabled = busy;
+    top.textContent = busy ? "正在开启…" : "开启摄像头";
+    start.textContent = busy ? "正在开启摄像头…" : "开启摄像头，看画面";
+    if (on) $("camStatusTop").textContent = "";
+  }
+  function stopStream() {
+    if (state.stream) {
+      state.stream.getTracks().forEach(function (t) { t.stop(); });
+      state.stream = null;
+    }
+  }
+  function camAttempts() {
+    var other = state.facing === "environment" ? "user" : "environment";
+    return [
+      { video: { facingMode: { ideal: state.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+      { video: { facingMode: { ideal: state.facing } }, audio: false },
+      { video: true, audio: false },
+      { video: { facingMode: { ideal: other } }, audio: false }
+    ];
+  }
+  function tryGetUserMedia(attempts, idx) {
+    return navigator.mediaDevices.getUserMedia(attempts[idx]).catch(function (err) {
+      var retryable = err && (err.name === "OverconstrainedError" ||
+        err.name === "NotFoundError" || err.name === "NotReadableError" ||
+        err.name === "AbortError");
+      if (retryable && idx + 1 < attempts.length) {
+        setCamStatus("这个摄像头开不了，正在换一种方式再试…");
+        return tryGetUserMedia(attempts, idx + 1);
+      }
+      throw err;
+    });
+  }
+  function startCamera() {
+    if (camBusy) return;
+    hideCamError();
+    if (!window.isSecureContext) {
+      showCamError("这个页面不是用安全连接（https）打开的，Safari 不让用摄像头。\n请把 https 开头的链接直接粘贴到 Safari 地址栏打开，不要在微信等 App 里点开。", "insecure-context");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showCamError(inFrame()
+        ? "摄像头被拦住了：这个页面是嵌在另一个页面里打开的，外层没给摄像头权限，这个页面自己改不了。\n请把链接复制出来，直接粘贴到 Safari 地址栏打开再试；还是不行，就在 Muse App 里用，或先用下面的备用拍法。"
+        : "这个浏览器不支持网页摄像头。\n请用 iPhone 自带的 Safari 直接打开这个页面（链接粘贴到地址栏），不要在微信等 App 里点开。",
+        "no-mediaDevices" + (inFrame() ? " (iframe)" : ""));
+      return;
+    }
+    if (policyBlocksCamera() === true) {
+      showCamError("摄像头被外层页面拦住了：这个页面被嵌在另一个页面里，外层没给摄像头权限，这个页面自己的代码改不了，改手机设置也没用。\n请把链接直接粘贴到 Safari 地址栏打开；如果还是这样，就只能在 Muse App 里用，或把页面放到自己的 https 网站上打开。先拍的话，用下面的备用拍法。", "permissions-policy camera blocked");
+      return;
+    }
+    stopStream();
+    setCamButtons(true, false);
+    setCamStatus("正在开启摄像头…如果 Safari 弹出询问，请点「允许」");
+    var slowTimer = setTimeout(function () {
+      if (camBusy) setCamStatus("还在等 Safari 回应…如果弹出了询问请点「允许」；一直没反应就刷新页面再点一次");
+    }, 12000);
+    /* 点击后同步调用 getUserMedia，中间不做任何异步等待，
+       保证 Safari 把这次开启算在你的点击上。 */
+    tryGetUserMedia(camAttempts(), 0).then(function (stream) {
+      clearTimeout(slowTimer);
+      state.stream = stream;
+      var track = stream.getVideoTracks()[0];
+      if (track) {
+        var settings = track.getSettings ? track.getSettings() : {};
+        if (settings.facingMode) state.facing = settings.facingMode;
+        track.addEventListener("ended", function () {
+          if (state.stream !== stream) return;
+          state.stream = null;
+          video.classList.remove("on");
+          $("backdrop").classList.remove("hide");
+          setCamButtons(false, false);
+          setCamStatus("摄像头停了，点「开启摄像头」重新打开");
+          $("startCard").style.display = "block";
+        });
+      }
+      video.srcObject = stream;
+      video.classList.add("on");
+      video.classList.toggle("mirror", state.facing === "user");
+      var playPromise = video.play();
+      if (playPromise && playPromise.catch) playPromise.catch(function () { /* muted+playsinline 一般能播，失败也不挡叠加层 */ });
+      $("backdrop").classList.add("hide");
+      $("startCard").style.display = "none";
+      setCamButtons(false, true);
+      toast(state.facing === "user" ? "前置摄像头打开了" : "后置摄像头打开了，照着示范图站好");
+      if (typeof startTracking === "function") startTracking();
+    }).catch(function (err) {
+      clearTimeout(slowTimer);
+      video.classList.remove("on");
+      $("backdrop").classList.remove("hide");
+      setCamButtons(false, false);
+      var name = (err && err.name) || "UnknownError";
+      var detail = name + (err && err.message ? ": " + err.message : "") + (inFrame() ? " (iframe)" : "");
+      var msg;
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        msg = inFrame()
+          ? "摄像头没被允许。两种可能：一是以前点过「不允许」，二是这个页面被嵌在另一个页面里、外层没给摄像头权限（这种情况页面代码改不了）。\n先这样试：点 Safari 地址栏左边的图标 →「网站设置」→「摄像头」改成「允许」，刷新后再点开启。还不行，就把链接直接粘贴到 Safari 地址栏打开，不要在别的 App 里点开。"
+          : "摄像头没被允许，多半是以前点过「不允许」，Safari 就不再问了。\n这样改：点 Safari 地址栏左边的图标 →「网站设置」→「摄像头」改成「允许」，刷新页面再点「开启摄像头」。\n还不行，再到手机「设置」→「App」→「Safari」→「摄像头」选「允许」，并确认「设置」→「隐私与安全性」→「相机」里 Safari 是打开的。";
+      } else if (name === "NotFoundError" || name === "OverconstrainedError") {
+        msg = "没找到能用的摄像头，已经换了几种方式都开不了。\n请确认手机相机本身能用（打开自带相机看一眼），再刷新页面重试。";
+      } else if (name === "NotReadableError" || name === "AbortError") {
+        msg = "摄像头被别的 App 占着，或者系统暂时不让用。\n请关掉自带相机、微信视频等正在用摄像头的 App，再点一次「开启摄像头」。";
+      } else {
+        msg = "摄像头没能打开。\n请刷新页面再点一次「开启摄像头」，弹出询问时点「允许」；还不行，把下面这行错误代码发给 Muse 看。";
+      }
+      showCamError(msg, detail);
+    });
+  }
+  function showCamError(msg, code) {
+    var el = $("camError");
+    el.textContent = msg;
+    if (code) {
+      var c = document.createElement("span");
+      c.className = "errCode";
+      c.textContent = "错误代码：" + code + "（还打不开就把这行发给 Muse）";
+      el.appendChild(c);
+    }
+    el.style.display = "block";
+    $("camFallbackBtn").style.display = "block";
+    $("startCard").style.display = "block";
+    setCamStatus("摄像头没打开，看下面红色提示照着改，再点一次开启");
+  }
+  function hideCamError() {
+    $("camError").style.display = "none";
+    $("camFallbackBtn").style.display = "none";
+  }
+  $("startBtn").addEventListener("click", startCamera);
+  $("camTopBtn").addEventListener("click", startCamera);
+  $("camFallbackBtn").addEventListener("click", function () {
+    $("nativeCapture").click();
+  });
+  /* 打开页面就先自检：被嵌套拦截时提前说清，不让用户白点 */
+  (function camSelfCheck() {
+    if (policyBlocksCamera() === true) {
+      showCamError("摄像头被外层页面拦住了：这个页面被嵌在另一个页面里，外层没给摄像头权限，这个页面自己的代码改不了，改手机设置也没用。\n请把链接直接粘贴到 Safari 地址栏打开；如果还是这样，就只能在 Muse App 里用，或把页面放到自己的 https 网站上打开。先拍的话，用下面的备用拍法。", "permissions-policy camera blocked");
+    } else if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCamStatus("这个打开方式用不了摄像头，请把链接粘贴到 Safari 地址栏直接打开");
+    }
+  })();
+  $("skipBtn").addEventListener("click", function () {
+    $("startCard").style.display = "none";
+    openSheet("librarySheet");
+  });
+  $("flipBtn").addEventListener("click", function () {
+    state.facing = state.facing === "environment" ? "user" : "environment";
+    if (state.stream) startCamera();
+    else toast("已换到" + (state.facing === "user" ? "前置" : "后置") + "摄像头，点「打开摄像头」就生效");
+  });
+
+  /* ---------- 网页拍照 ---------- */
+  var timers = [0, 3, 5, 10], timerIdx = 0;
+  $("timerBtn").addEventListener("click", function () {
+    timerIdx = (timerIdx + 1) % timers.length;
+    state.timer = timers[timerIdx];
+    $("timerVal").textContent = state.timer === 0 ? "关" : state.timer + "s";
+    toast(state.timer === 0 ? "定时关了" : "定时 " + state.timer + " 秒，跑到示范图的位置站好");
+  });
+
+  function snap() {
+    var w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) { toast("画面还没准备好，稍等一下"); state.busy = false; return; }
+    var canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    var ctx = canvas.getContext("2d");
+    if (state.facing === "user") { ctx.translate(w, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(video, 0, 0, w, h);
+    var flash = $("flash");
+    flash.classList.remove("go"); flash.classList.add("hit");
+    requestAnimationFrame(function () {
+      flash.classList.remove("hit"); flash.classList.add("go");
+    });
+    canvas.toBlob(function (blob) {
+      state.busy = false;
+      if (!blob) { toast("拍照失败，再试一次"); return; }
+      var url = URL.createObjectURL(blob);
+      $("previewImg").src = url;
+      var save = $("saveBtn");
+      save.href = url;
+      var d = new Date();
+      save.download = "disney-pose-" + d.getFullYear() +
+        ("0" + (d.getMonth() + 1)).slice(-2) + ("0" + d.getDate()).slice(-2) + "-" +
+        ("0" + d.getHours()).slice(-2) + ("0" + d.getMinutes()).slice(-2) + ".jpg";
+      $("preview").classList.add("on");
+    }, "image/jpeg", 0.92);
+  }
+  $("shutter").addEventListener("click", function () {
+    if (state.busy) return;
+    if (!state.stream) {
+      $("startCard").style.display = "block";
+      toast("先打开摄像头");
+      return;
+    }
+    state.busy = true;
+    if (state.timer === 0) { snap(); return; }
+    var left = state.timer, cd = $("countdown");
+    cd.textContent = left; cd.classList.add("on");
+    var iv = setInterval(function () {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(iv);
+        cd.classList.remove("on");
+        snap();
+      } else {
+        cd.textContent = left;
+      }
+    }, 1000);
+  });
+  $("againBtn").addEventListener("click", function () {
+    $("preview").classList.remove("on");
+  });
+
+  /* 原相机按钮是真实链接（shortcuts://），跳转本身不拦截。
+     点了之后如果页面还留在前台，说明跳转被拦住了（在 Muse App 里很常见），
+     这时提醒用 Safari 打开，或者用备用拍法。 */
+  $("nativeBtn").addEventListener("click", function () {
+    var leftPage = false;
+    function onHide() { leftPage = true; }
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onHide);
+    setTimeout(function () {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onHide);
+      if (!leftPage && !document.hidden) {
+        toast("没跳出去？确认快捷指令名字一字不差是「打开相机」，或者点右上角 ? 用备用拍法");
+      }
+    }, 1800);
+  });
+
+  /* 备用拍法：不用跳转，直接唤起原相机拍照界面（capture），
+     在 Muse App 里也能用；拍完照片回到页面，长按存进相册。 */
+  $("nativeCaptureBtn").addEventListener("click", function () {
+    $("nativeCapture").click();
+  });
+  $("nativeCapture").addEventListener("change", function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    var url = URL.createObjectURL(f);
+    $("previewImg").src = url;
+    var save = $("saveBtn");
+    save.href = url;
+    save.download = f.name || "disney-pose.jpg";
+    closeSheets();
+    $("preview").classList.add("on");
+  });
+
+  /* ---------- 骨骼追踪对齐打分（MediaPipe Pose Landmarker） ----------
+     参考骨骼点是用同一个 MediaPipe 模型逐张检测 13 张真人示范图得到的，坐标是图内归一化位置，
+     l/r 指示范图里她自己的左/右；null = 这个关节被裙子/身体挡住或不在画面里，不参与打分。
+     第 2、5 张举起的手臂模型没检出，按图片实测位置补的。 */
+  var REF_POSES = [
+    { nose:[0.515,0.267], ls:[0.605,0.356], rs:[0.449,0.363], le:[0.677,0.447], re:[0.367,0.452], lw:[0.806,0.416], rw:[0.235,0.496], lh:[0.585,0.570], rh:[0.477,0.572], lk:[0.537,0.738], rk:[0.418,0.717], la:[0.530,0.945], ra:[0.515,0.925] },
+    { nose:[0.527,0.344], ls:[0.608,0.425], rs:[0.487,0.406], le:[0.686,0.507], re:[0.400,0.315], lw:[0.597,0.561], rw:[0.335,0.200], lh:[0.536,0.610], rh:[0.469,0.604], lk:[0.510,0.778], rk:[0.486,0.771], la:[0.479,0.928], ra:[0.551,0.930] },
+    { nose:[0.481,0.278], ls:[0.541,0.356], rs:[0.461,0.349], le:[0.540,0.474], re:null, lw:[0.431,0.533], rw:null, lh:[0.483,0.560], rh:[0.432,0.551], lk:[0.488,0.727], rk:[0.380,0.739], la:[0.594,0.848], ra:[0.426,0.905] },
+    { nose:[0.491,0.272], ls:[0.548,0.362], rs:[0.497,0.351], le:[0.480,0.467], re:[0.397,0.339], lw:[0.365,0.516], rw:[0.467,0.271], lh:[0.536,0.539], rh:[0.484,0.538], lk:[0.530,0.675], rk:[0.446,0.653], la:[0.555,0.915], ra:[0.650,0.930] },
+    { nose:[0.551,0.326], ls:[0.619,0.450], rs:[0.532,0.409], le:[0.523,0.578], re:[0.478,0.505], lw:[0.431,0.459], rw:[0.452,0.425], lh:[0.520,0.746], rh:[0.460,0.719], lk:[0.387,0.940], rk:null, la:null, ra:null },
+    { nose:[0.538,0.206], ls:[0.580,0.319], rs:[0.371,0.319], le:[0.648,0.451], re:[0.338,0.467], lw:[0.724,0.572], rw:[0.257,0.587], lh:[0.547,0.563], rh:[0.435,0.565], lk:[0.504,0.734], rk:[0.438,0.741], la:[0.515,0.935], ra:[0.495,0.950] },
+    { nose:[0.420,0.385], ls:[0.693,0.454], rs:[0.315,0.527], le:[0.757,0.730], re:[0.389,0.789], lw:[0.697,0.570], rw:[0.427,0.503], lh:[0.660,0.831], rh:[0.446,0.860], lk:null, rk:null, la:null, ra:null },
+    { nose:[0.397,0.327], ls:[0.513,0.357], rs:[0.348,0.400], le:[0.623,0.438], re:[0.350,0.506], lw:[0.732,0.511], rw:[0.310,0.537], lh:[0.522,0.573], rh:[0.440,0.585], lk:[0.509,0.754], rk:[0.438,0.752], la:[0.643,0.878], ra:[0.502,0.917] },
+    { nose:[0.473,0.162], ls:[0.621,0.238], rs:[0.430,0.253], le:[0.635,0.373], re:[0.294,0.289], lw:[0.632,0.510], rw:[0.369,0.142], lh:[0.564,0.484], rh:[0.452,0.474], lk:[0.405,0.689], rk:[0.355,0.676], la:[0.590,0.840], ra:[0.456,0.897] },
+    { nose:[0.519,0.222], ls:[0.584,0.322], rs:[0.428,0.308], le:[0.619,0.214], re:[0.378,0.215], lw:[0.571,0.103], rw:[0.457,0.112], lh:[0.526,0.520], rh:[0.423,0.517], lk:[0.487,0.704], rk:[0.441,0.703], la:[0.523,0.885], ra:[0.520,0.895] },
+    { nose:[0.430,0.324], ls:[0.482,0.398], rs:[0.288,0.415], le:[0.639,0.416], re:[0.263,0.566], lw:[0.512,0.329], rw:[0.212,0.688], lh:[0.489,0.629], rh:[0.369,0.650], lk:[0.687,0.643], rk:[0.590,0.679], la:[0.859,0.870], ra:[0.746,0.862] },
+    { nose:[0.505,0.291], ls:[0.403,0.359], rs:[0.588,0.352], le:[0.331,0.285], re:[0.664,0.267], lw:[0.258,0.217], rw:[0.720,0.193], lh:[0.441,0.587], rh:[0.549,0.583], lk:[0.461,0.741], rk:[0.537,0.748], la:[0.473,0.899], ra:[0.504,0.912] },
+    { nose:[0.499,0.199], ls:[0.564,0.284], rs:[0.374,0.300], le:[0.693,0.351], re:[0.347,0.427], lw:[0.596,0.436], rw:[0.296,0.545], lh:[0.535,0.510], rh:[0.426,0.512], lk:[0.444,0.695], rk:[0.417,0.667], la:[0.476,0.884], ra:[0.585,0.772] }
+  ];
+  var JOINTS = [
+    { i: 0, k: "nose", w: 1.0 }, { i: 11, k: "ls", w: .6 }, { i: 12, k: "rs", w: .6 },
+    { i: 13, k: "le", w: 1.0 }, { i: 14, k: "re", w: 1.0 },
+    { i: 15, k: "lw", w: 1.4 }, { i: 16, k: "rw", w: 1.4 },
+    { i: 23, k: "lh", w: .6 }, { i: 24, k: "rh", w: .6 },
+    { i: 25, k: "lk", w: 1.0 }, { i: 26, k: "rk", w: 1.0 },
+    { i: 27, k: "la", w: 1.2 }, { i: 28, k: "ra", w: 1.2 }
+  ];
+  var JOINT_PAIRS = [["ls","rs"],["le","re"],["lw","rw"],["lh","rh"],["lk","rk"],["la","ra"]];
+  var LIVE_LINKS = [[0,11],[0,12],[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],
+    [15,17],[15,19],[16,18],[16,20],[23,25],[25,27],[24,26],[26,28],[27,29],[27,31],[28,30],[28,32]];
+  var REF_LINKS = [["nose","ls"],["nose","rs"],["ls","rs"],["ls","lh"],["rs","rh"],["lh","rh"],
+    ["ls","le"],["le","lw"],["rs","re"],["re","rw"],["lh","lk"],["lk","la"],["rh","rk"],["rk","ra"]];
+
+  var landmarker = null, trackLoopOn = false, lastDetectAt = 0, detectErrors = 0;
+  var lastLandmarks = null, worstLiveIdx = null, lastHintAt = 0, lastHintText = "", failHideTimer = null;
+  var skel = $("skeleton"), skelCtx = skel.getContext("2d");
+
+  function resizeCanvas() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = stage.clientWidth, h = stage.clientHeight;
+    if (skel.width !== Math.round(w * dpr) || skel.height !== Math.round(h * dpr)) {
+      skel.width = Math.round(w * dpr); skel.height = Math.round(h * dpr);
+    }
+    skelCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", function () { resizeCanvas(); drawScene(lastLandmarks); });
+  window.addEventListener("orientationchange", function () {
+    setTimeout(function () { resizeCanvas(); drawScene(lastLandmarks); }, 300);
+  });
+
+  function setHud(scoreText, title, hint, cls) {
+    var hud = $("trackHud");
+    hud.hidden = false;
+    hud.className = cls || "";
+    $("trackScore").innerHTML = scoreText + "<small>对齐分</small>";
+    $("trackTitle").textContent = title;
+    $("trackHint").textContent = hint;
+    var st = $("trackStatus");
+    if (st) st.textContent = title + (hint ? "。" + hint : "");
+  }
+  function setAligned(v) {
+    if (v && !state.aligned && navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }
+    state.aligned = v;
+    $("alignFrame").classList.toggle("on", v);
+  }
+  function clearTrackingView() {
+    resizeCanvas();
+    skelCtx.clearRect(0, 0, stage.clientWidth, stage.clientHeight);
+    lastLandmarks = null; worstLiveIdx = null;
+    setAligned(false);
+  }
+
+  /* 视频画面 object-fit:cover 时，关键点落到屏幕上的位置；
+     前置摄像头画面是镜像的，横坐标要翻过来，骨骼才贴得住人。 */
+  function liveXY(p) {
+    var vr = video.getBoundingClientRect();
+    var sr = stage.getBoundingClientRect();
+    var sw = vr.width, sh = vr.height;
+    var vw = video.videoWidth || sw, vh = video.videoHeight || sh;
+    var scale = Math.max(sw / vw, sh / vh);
+    var dw = vw * scale, dh = vh * scale;
+    var x = (sw - dw) / 2 + p.x * dw;
+    if (state.facing === "user") x = sw - x;
+    return { x: vr.left - sr.left + x, y: vr.top - sr.top + (sh - dh) / 2 + p.y * dh };
+  }
+  /* 参考点落到屏幕上的位置，和示范图走完全相同的变换：
+     先算图片在叠加框里 object-fit:cover 实际显示的区域（裁切偏移），
+     再套上拖动/缩放后的框位置，左右翻时横坐标在框内镜像。
+     画粉色骨骼和打分都用这一个函数，画的和算的永远是同一组点。 */
+  function refXY(p) {
+    var r = overlay.getBoundingClientRect();
+    var sr = stage.getBoundingClientRect();
+    var img = overlay.querySelector("img");
+    var nw = (img && img.naturalWidth) || 640, nh = (img && img.naturalHeight) || 853;
+    var scale = Math.max(r.width / nw, r.height / nh);
+    var dw = nw * scale, dh = nh * scale;
+    var xInBox = (r.width - dw) / 2 + p[0] * dw;
+    if (state.mirror) xInBox = r.width - xInBox;
+    return {
+      x: r.left - sr.left + xInBox,
+      y: r.top - sr.top + (r.height - dh) / 2 + p[1] * dh
+    };
+  }
+
+  function drawScene(lm) {
+    resizeCanvas();
+    var ctx = skelCtx;
+    ctx.clearRect(0, 0, stage.clientWidth, stage.clientHeight);
+    if (!state.trackOn || !state.trackReady) return;
+    /* 粉色虚线：示范图里她的姿势 */
+    if (!state.custom) {
+      var ref = REF_POSES[state.pose], pts = {};
+      JOINTS.forEach(function (j) { if (ref[j.k]) pts[j.k] = refXY(ref[j.k]); });
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,111,165,.95)"; ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
+      ctx.lineCap = "round";
+      REF_LINKS.forEach(function (l) {
+        if (!pts[l[0]] || !pts[l[1]]) return;
+        ctx.beginPath(); ctx.moveTo(pts[l[0]].x, pts[l[0]].y);
+        ctx.lineTo(pts[l[1]].x, pts[l[1]].y); ctx.stroke();
+      });
+      ctx.setLineDash([]); ctx.fillStyle = "#ff6fa5";
+      Object.keys(pts).forEach(function (k) {
+        ctx.beginPath(); ctx.arc(pts[k].x, pts[k].y, 4, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+    }
+    /* 白线（对齐后变绿）：你现在的姿势 */
+    if (!lm) return;
+    var live = lm.map(function (p) { return liveXY(p); });
+    ctx.save();
+    ctx.strokeStyle = state.aligned ? "rgba(46,230,107,.95)" : "rgba(255,255,255,.92)";
+    ctx.lineWidth = 3.5; ctx.lineCap = "round";
+    ctx.shadowColor = "rgba(0,0,0,.55)"; ctx.shadowBlur = 4;
+    LIVE_LINKS.forEach(function (l) {
+      if (!live[l[0]] || !live[l[1]]) return;
+      ctx.beginPath(); ctx.moveTo(live[l[0]].x, live[l[0]].y);
+      ctx.lineTo(live[l[1]].x, live[l[1]].y); ctx.stroke();
+    });
+    ctx.shadowBlur = 0;
+    JOINTS.forEach(function (j) {
+      var p = live[j.i]; if (!p) return;
+      ctx.fillStyle = state.aligned ? "#2ee66b" : "#fff";
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill();
+    });
+    if (worstLiveIdx != null && live[worstLiveIdx] && !state.aligned) {
+      var wp = live[worstLiveIdx];
+      ctx.strokeStyle = "#ffb02e"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(wp.x, wp.y, 13, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* 按躯干中心对齐、按身高缩放：站得远近、左右位置不影响分数，只比姿势形状。
+     身高用鼻子到脚踝的距离估；脚不在画面里时用躯干长度推算。 */
+  function normalizePts(pts) {
+    if (!pts.ls || !pts.rs || !pts.lh || !pts.rh) return null;
+    var sc = { x: (pts.ls.x + pts.rs.x) / 2, y: (pts.ls.y + pts.rs.y) / 2 };
+    var hc = { x: (pts.lh.x + pts.rh.x) / 2, y: (pts.lh.y + pts.rh.y) / 2 };
+    var torso = Math.hypot(sc.x - hc.x, sc.y - hc.y);
+    if (torso < 20) return null;
+    var scale = torso * 3.2;
+    var ankles = [pts.la, pts.ra].filter(Boolean);
+    if (pts.nose && ankles.length) {
+      var am = {
+        x: ankles.reduce(function (a, p) { return a + p.x; }, 0) / ankles.length,
+        y: ankles.reduce(function (a, p) { return a + p.y; }, 0) / ankles.length
+      };
+      var h = Math.hypot(pts.nose.x - am.x, pts.nose.y - am.y);
+      if (h > torso * 1.8) scale = h;
+    }
+    var cx = (sc.x + hc.x) / 2, cy = (sc.y + hc.y) / 2, out = {};
+    Object.keys(pts).forEach(function (k) {
+      out[k] = { x: (pts[k].x - cx) / scale, y: (pts[k].y - cy) / scale };
+    });
+    return out;
+  }
+
+  function scorePose(lm) {
+    var livePts = {}, refPts = {}, ref = REF_POSES[state.pose];
+    JOINTS.forEach(function (j) {
+      var p = lm[j.i];
+      if (p && (p.visibility == null || p.visibility >= .45) &&
+          p.x > -.06 && p.x < 1.06 && p.y > -.06 && p.y < 1.06) {
+        livePts[j.k] = liveXY(p);
+      }
+      if (ref[j.k]) refPts[j.k] = refXY(ref[j.k]);
+    });
+    var liveN = normalizePts(livePts), refN = normalizePts(refPts);
+    if (!liveN || !refN) return null;
+    var weightOf = {};
+    JOINTS.forEach(function (j) { weightOf[j.k] = j.w; });
+    var assigns = [];
+    function dev(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+    function addAssign(liveKey, refKey) {
+      assigns.push({
+        liveKey: liveKey, refKey: refKey,
+        dev: dev(liveN[liveKey], refN[refKey]),
+        dx: refN[refKey].x - liveN[liveKey].x,
+        dy: refN[refKey].y - liveN[liveKey].y,
+        liveNorm: liveN[liveKey], w: weightOf[liveKey]
+      });
+    }
+    if (liveN.nose && refN.nose) addAssign("nose", "nose");
+    /* 左右成对的关节按画面位置配对：前置镜像、示范图左右翻时都不会配反 */
+    JOINT_PAIRS.forEach(function (pair) {
+      var L = pair.filter(function (k) { return liveN[k]; });
+      var R = pair.filter(function (k) { return refN[k]; });
+      if (!L.length || !R.length) return;
+      if (L.length === 2 && R.length === 2) {
+        var direct = dev(liveN[L[0]], refN[R[0]]) + dev(liveN[L[1]], refN[R[1]]);
+        var swapped = dev(liveN[L[0]], refN[R[1]]) + dev(liveN[L[1]], refN[R[0]]);
+        if (direct <= swapped) { addAssign(L[0], R[0]); addAssign(L[1], R[1]); }
+        else { addAssign(L[0], R[1]); addAssign(L[1], R[0]); }
+      } else if (L.length === 1) {
+        var best = R[0];
+        R.forEach(function (rk) { if (dev(liveN[L[0]], refN[rk]) < dev(liveN[L[0]], refN[best])) best = rk; });
+        addAssign(L[0], best);
+      } else {
+        var bestL = L[0];
+        L.forEach(function (lk) { if (dev(liveN[lk], refN[R[0]]) < dev(liveN[bestL], refN[R[0]])) bestL = lk; });
+        addAssign(bestL, R[0]);
+      }
+    });
+    if (assigns.length < 6) return null;
+    var sum = 0, wsum = 0, worst = null;
+    assigns.forEach(function (a) {
+      sum += a.dev * a.w; wsum += a.w;
+      if (!worst || a.dev * a.w > worst.dev * worst.w) worst = a;
+    });
+    var score = Math.max(0, Math.min(100, 100 - 430 * (sum / wsum)));
+    return { score: score, worst: worst, count: assigns.length };
+  }
+
+  function hintFor(worst) {
+    if (!worst || worst.dev < .035) return "很接近了，站稳别动";
+    var side = worst.liveKey.charAt(0) === "l" ? "左" :
+               worst.liveKey.charAt(0) === "r" ? "右" : "";
+    var part = { nose: "头", s: "肩膀", e: "胳膊肘", w: "手", h: "胯", k: "膝盖", a: "脚" };
+    var name = worst.liveKey === "nose" ? "头" : side + part[worst.liveKey.charAt(1)];
+    if (Math.abs(worst.dy) >= Math.abs(worst.dx)) {
+      if (worst.dy < 0) {
+        if (worst.liveKey.charAt(1) === "a") return name + "再抬起来一点";
+        if (worst.liveKey === "nose") return "头再抬起来一点";
+        return name + "再抬高一点";
+      }
+      if (worst.liveKey.charAt(1) === "a") return name + "放下去一点";
+      if (worst.liveKey === "nose") return "头再低一点";
+      return name + "再放低一点";
+    }
+    var outward = (worst.dx > 0) === (worst.liveNorm.x > 0);
+    if (worst.liveKey === "nose") return outward ? "头再往侧边偏一点" : "头再往中间回一点";
+    if (outward) {
+      if (worst.liveKey.charAt(1) === "w") return name + "往外伸一点";
+      if (worst.liveKey.charAt(1) === "a") return name + "往外挪一点";
+      return name + "往外打开一点";
+    }
+    if (worst.liveKey.charAt(1) === "a") return name + "往里挪一点";
+    return name + "往里收一点";
+  }
+
+  function processResult(result) {
+    var lm = result && result.landmarks && result.landmarks[0];
+    lastLandmarks = lm || null;
+    if (!lm) {
+      state.scoreEma = null; worstLiveIdx = null; setAligned(false);
+      drawScene(null);
+      setHud("--", "还没看到人", "站到画面里来，尽量全身都进来", "warn");
+      return;
+    }
+    if (state.custom) {
+      worstLiveIdx = null; setAligned(false);
+      drawScene(lm);
+      setHud("--", "只画骨骼，不打分", "这是你自己的图，没有预置姿势，照着图站就行", "");
+      return;
+    }
+    var r = scorePose(lm);
+    if (!r) {
+      state.scoreEma = null; worstLiveIdx = null; setAligned(false);
+      drawScene(lm);
+      setHud("--", "人再站完整一点", "尽量让头、手、脚都进画面，分数才准", "warn");
+      return;
+    }
+    state.scoreEma = state.scoreEma == null ? r.score : state.scoreEma * .65 + r.score * .35;
+    var shown = Math.round(state.scoreEma);
+    var idxOf = {};
+    JOINTS.forEach(function (j) { idxOf[j.k] = j.i; });
+    worstLiveIdx = r.worst ? idxOf[r.worst.liveKey] : null;
+    setAligned(state.scoreEma >= 85);
+    drawScene(lm);
+    if (state.aligned) {
+      lastHintText = "人别动、手机别碰，点下面「切原相机拍」";
+      setHud(shown, "对齐了，可以切原相机拍", lastHintText, "ok");
+    } else {
+      var now = Date.now();
+      if (now - lastHintAt > 500) { lastHintText = hintFor(r.worst); lastHintAt = now; }
+      setHud(shown, shown >= 70 ? "快对齐了" : "照着示范图调整",
+        "橙色圈圈那里：" + lastHintText, "");
+    }
+  }
+
+  function trackLoop(ts) {
+    if (!trackLoopOn) return;
+    requestAnimationFrame(trackLoop);
+    if (!state.trackOn || !state.stream || !landmarker || document.hidden) return;
+    if (scrim.classList.contains("on") || $("preview").classList.contains("on")) return;
+    if (ts - lastDetectAt < 80) return; /* 节流到每秒约 12 次，够用又不烫 */
+    if (video.readyState < 2 || !video.videoWidth) return;
+    lastDetectAt = ts;
+    try {
+      processResult(landmarker.detectForVideo(video, ts));
+      detectErrors = 0;
+    } catch (e) {
+      detectErrors += 1;
+      if (detectErrors > 40) failTracking();
+    }
+  }
+  function startLoop() {
+    if (trackLoopOn) return;
+    trackLoopOn = true;
+    requestAnimationFrame(trackLoop);
+  }
+
+  function failTracking(reason) {
+    state.trackLoading = false; state.trackFailed = true; state.trackReady = false;
+    landmarker = null;
+    clearTrackingView();
+    if (state.trackOn) {
+      setHud("--", "骨骼追踪没加载出来",
+        (reason ? reason + "。" : "") + "先照着真人示范图站也一样，点右边「重试」再试一次", "warn");
+    }
+  }
+
+  /* 部署版：仓库里只有文本文件。识别程序（vision_bundle.js 和 wasm 的
+     loader JS）是文本，直接加载；模型和 wasm 本体是 base64 文本
+     （assets-b64/），运行时解码：模型解成 Uint8Array 传给
+     modelAssetBuffer，wasm 解成 Blob URL 当 wasmBinaryPath，
+     Emscripten loader 用 fetch + instantiateStreaming 实例化，
+     MIME 不对时自动回退到 ArrayBuffer 实例化。
+     只下手机支持的那一种 wasm（SIMD 或 nosimd），第一次打开约下 20MB。 */
+  var MP_BASE = "assets/mediapipe/";
+  var modelBuffer = null, visionLib = null, wasmFileset = null, loadGen = 0;
+  var scriptCache = {};
+
+  function loadScript(src) {
+    if (scriptCache[src]) return scriptCache[src];
+    var p = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () {
+        delete scriptCache[src];
+        reject(new Error("下载失败（" + src + "），检查一下网络"));
+      };
+      document.head.appendChild(s);
+    });
+    scriptCache[src] = p;
+    return p;
+  }
+
+  function b64ToBytes(b64) {
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function loadModelBuffer() {
+    if (modelBuffer) return Promise.resolve(modelBuffer);
+    return loadScript("assets-b64/model.js").then(function () {
+      modelBuffer = b64ToBytes(window.__B64__["model"]);
+      delete window.__B64__["model"];
+      return modelBuffer;
+    });
+  }
+
+  function loadWasmFileset(vision) {
+    if (wasmFileset) return Promise.resolve(wasmFileset);
+    return vision.FilesetResolver.isSimdSupported().then(function (simd) {
+      var key = simd ? "wasm-simd" : "wasm-nosimd";
+      var loader = MP_BASE + "wasm/vision_wasm_" + (simd ? "" : "nosimd_") + "internal.js";
+      /* 两块 base64 必须按顺序加载，第二块是 += 拼接 */
+      return loadScript("assets-b64/" + key + "-1.js")
+        .then(function () { return loadScript("assets-b64/" + key + "-2.js"); })
+        .then(function () {
+          var bytes = b64ToBytes(window.__B64__[key]);
+          delete window.__B64__[key];
+          var url = URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
+          wasmFileset = { wasmLoaderPath: loader, wasmBinaryPath: url };
+          return wasmFileset;
+        });
+    });
+  }
+
+  function loadVisionLib() {
+    if (visionLib) return Promise.resolve(visionLib);
+    return new Promise(function (resolve, reject) {
+      /* tasks-vision 只有模块版打包，这里用经典脚本方式加载它的 CommonJS 包 */
+      window.exports = {};
+      window.module = { exports: window.exports };
+      var s = document.createElement("script");
+      s.src = MP_BASE + "vision_bundle.js";
+      s.onload = function () {
+        var v = window.module && window.module.exports;
+        if (!v || !v.PoseLandmarker || !v.FilesetResolver) {
+          reject(new Error("识别程序没装上"));
+          return;
+        }
+        visionLib = v;
+        resolve(v);
+      };
+      s.onerror = function () { reject(new Error("识别程序下载失败，检查一下网络")); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureModel() {
+    if (state.trackReady || state.trackLoading || !state.trackOn) return;
+    state.trackLoading = true; state.trackFailed = false;
+    var gen = ++loadGen;
+    setHud("--", "骨骼追踪加载中（1/3）", "正在准备识别程序，第一次大约要下 20MB", "");
+    var slowTimer = setTimeout(function () {
+      if (gen === loadGen && state.trackLoading) {
+        setHud("--", "还在加载，网络有点慢",
+          "不用等它，先照着真人示范图站。加载好了这里会自己变", "");
+      }
+    }, 20000);
+    var timeout = new Promise(function (_, reject) {
+      setTimeout(function () { reject(new Error("加载太久了")); }, 90000);
+    });
+    var work = loadVisionLib().then(function (vision) {
+      if (gen !== loadGen) throw new Error("已取消");
+      setHud("--", "骨骼追踪加载中（2/3）", "正在下载识别模型和识别程序，稍等一下", "");
+      return Promise.all([
+        loadWasmFileset(vision),
+        loadModelBuffer()
+      ]).then(function (pair) {
+        var fileset = pair[0], buffer = pair[1];
+        if (gen !== loadGen) throw new Error("已取消");
+        setHud("--", "骨骼追踪加载中（3/3）", "模型下好了，正在启动识别", "");
+        function create(delegate) {
+          return vision.PoseLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetBuffer: buffer, delegate: delegate },
+            runningMode: "VIDEO", numPoses: 1,
+            minPoseDetectionConfidence: .5,
+            minPosePresenceConfidence: .5,
+            minTrackingConfidence: .5
+          });
+        }
+        return create("GPU").catch(function () { return create("CPU"); });
+      });
+    });
+    Promise.race([work, timeout]).then(function (lm) {
+      clearTimeout(slowTimer);
+      if (gen !== loadGen) return;
+      landmarker = lm;
+      state.trackLoading = false; state.trackReady = true; state.trackFailed = false;
+      if (state.trackOn) {
+        setHud("--", "骨骼追踪打开了",
+          state.stream ? "站到画面里，照着示范图摆，分数会实时变"
+                       : "打开摄像头后，站到画面里就会开始打分", "");
+        if (state.stream) startLoop();
+        drawScene(lastLandmarks);
+      }
+    }).catch(function (err) {
+      clearTimeout(slowTimer);
+      if (gen !== loadGen) return;
+      failTracking(err && err.message && err.message !== "已取消" ? err.message : "");
+    });
+  }
+
+  function startTracking() {
+    if (!state.trackOn || !state.stream) return;
+    if (state.trackReady) { startLoop(); return; }
+    if (state.trackFailed) {
+      setHud("--", "骨骼追踪没加载出来",
+        "先照着真人示范图站也一样，点右边「重试」再试一次", "warn");
+      return;
+    }
+    ensureModel();
+  }
+
+  $("trackRetry").addEventListener("click", function () {
+    state.trackOn = true;
+    $("trackBtn").classList.add("on");
+    $("trackBtn").setAttribute("aria-pressed", "true");
+    $("trackChip").classList.add("on");
+    state.trackFailed = false;
+    ensureModel();
+  });
+
+  function setTrackOn(v) {
+    state.trackOn = v;
+    $("trackBtn").classList.toggle("on", v);
+    $("trackBtn").setAttribute("aria-pressed", v ? "true" : "false");
+    $("trackChip").classList.toggle("on", v);
+    if (v) {
+      state.trackFailed = false;
+      ensureModel();
+      if (state.stream) { startTracking(); toast("骨骼追踪打开了"); }
+      else toast("骨骼追踪已打开，正在后台加载，打开摄像头后自动开始");
+    } else {
+      clearTrackingView();
+      $("trackHud").hidden = true;
+      toast("骨骼追踪关了，照着真人图站就行，也更省电");
+    }
+  }
+  $("trackBtn").addEventListener("click", function () { setTrackOn(!state.trackOn); });
+  $("trackChip").addEventListener("click", function () { setTrackOn(!state.trackOn); });
+
+  selectPose(0, true);
+  /* 一打开页面就后台加载追踪模型，等打开摄像头时基本已经好了 */
+  setTimeout(ensureModel, 600);
+})();
+</script>
+</body>
+</html>
