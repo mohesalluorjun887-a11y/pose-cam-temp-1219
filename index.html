@@ -1637,7 +1637,7 @@
 
   function loadModelBuffer() {
     if (modelBuffer) return Promise.resolve(modelBuffer);
-    return loadScript("assets-b64/model.js").then(function () {
+    return loadScript("model.js").then(function () {
       modelBuffer = b64ToBytes(window.__B64__["model"]);
       delete window.__B64__["model"];
       return modelBuffer;
@@ -1650,8 +1650,8 @@
       var key = simd ? "wasm-simd" : "wasm-nosimd";
       var loader = MP_BASE + "wasm/vision_wasm_" + (simd ? "" : "nosimd_") + "internal.js";
       /* 两块 base64 必须按顺序加载，第二块是 += 拼接 */
-      return loadScript("assets-b64/" + key + "-1.js")
-        .then(function () { return loadScript("assets-b64/" + key + "-2.js"); })
+      return loadScript(key + "-1.js")
+        .then(function () { return loadScript(key + "-2.js"); })
         .then(function () {
           var bytes = b64ToBytes(window.__B64__[key]);
           delete window.__B64__[key];
